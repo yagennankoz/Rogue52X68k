@@ -1,0 +1,12 @@
+# 改行は LF に固定する
+* text=auto eol=lf
+
+# MESG_J.TXT は Shift_JIS なので変換せずそのまま扱う
+bin/MESG_J.TXT -text
+
+# 実行ファイル
+*.X binary
+
+# 配布 zip には入れない
+.gitattributes export-ignore
+.gitignore export-ignore

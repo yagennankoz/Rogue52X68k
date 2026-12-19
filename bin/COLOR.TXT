@@ -1,0 +1,62 @@
+# Copyright (c) 2026 YagenNankoz
+# BSD 3-clause; see LICENSE.
+# Rogue 5.2 X68000 - colour definitions (default scheme)
+#
+# This file reproduces the built-in default colours exactly.
+# Edit a copy to make your own scheme; missing or broken entries
+# fall back to the built-in default for that item.
+#
+# [palette]  index 0..15 = #RRGGBB  (or exact r,g,b, each 0..31)
+#   #RRGGBB components are quantised to the X68000 palette's
+#   5 bits each; the values below round-trip exactly.
+# [category] name = palette-index [bold] [reverse]
+#   msg/status/list/prompt are text (B_PUTMES) and may only use
+#   palette 0..3.  Map categories may use 0..15.
+#   Attributes are added to the cell's own attributes (standout
+#   monsters are reversed regardless of the detected entry).
+# Comments start with # or ; on their own line, or ; after a value.
+
+[palette]
+0  = #000000	; black
+1  = #00FFFF	; cyan
+2  = #FFFF00	; yellow
+3  = #FFFFFF	; white
+4  = #FF0000	; red
+5  = #00FF00	; green
+6  = #4242FF	; blue        (8,8,31)
+7  = #FF00FF	; magenta
+8  = #FF8400	; orange      (31,16,0)
+9  = #84FF84	; light green (16,31,16)
+10 = #8484FF	; light blue  (16,16,31)
+11 = #FF84C5	; pink        (31,16,24)
+12 = #505050	; dark grey   (10,10,10)
+13 = #C5C5C5	; grey        (24,24,24)
+14 = #FFE684	; pale yellow (31,28,16)
+15 = #C5C5FF	; pale blue-white (24,24,31)
+
+[category]
+# text (palette 0..3 only)
+msg      = 3	; white
+status   = 3	; white
+list     = 3	; white
+prompt   = 1	; cyan
+# map
+wall     = 3	; white
+floor    = 12	; brown
+passage  = 13	; grey
+door     = 1	; cyan
+stairs   = 14	; pale yellow
+trap     = 4	; red
+player   = 9	; light green
+monster  = 10	; light blue
+detected = 7	; magenta (magically detected monsters)
+gold     = 14	; pale yellow
+weapon   = 14	; pale yellow
+armor    = 14	; pale yellow
+potion   = 14	; pale yellow
+scroll   = 14	; pale yellow
+ring     = 14	; pale yellow
+stick    = 14	; pale yellow
+food     = 14	; pale yellow
+amulet   = 10	; pale blue
+magic    = 7	; magenta

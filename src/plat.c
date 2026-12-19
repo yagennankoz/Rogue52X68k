@@ -1,0 +1,1461 @@
+/* Copyright (c) 2026 YagenNankoz
+ * BSD 3-clause; see LICENSE. */
+/* plat.c - X68000 platform layer (display + input) for Rogue 5.2.
+ * See plat.h for the model.
+ *
+ * Both geometries (normal 80x24 and wide 96x31) sit at the
+ * top-left origin (0,0) of the 96x32 text screen.
+ */
+#include <string.h>
+#include <x68k/iocs.h>
+#include <x68k/dos.h>
+#include "plat.h"
+
+bool _endwin = 1;
+int LINES = 24;			/* effective geometry */
+int COLS = 80;
+
+/* Physical origin of the game area in the 96x32 screen:
+ * both normal 80x24 and wide 96x31 sit at (0,0), with the
+ * function-key row hidden.  Map rows are
+ * 1..LINES-2.  The origin variables are kept so the TVRAM
+ * and B_PUTMES paths share one definition. */
+static int plat_origin_x = 0;
+static int plat_origin_y = 0;
+#define PLAT_ORIGIN_X plat_origin_x
+#define PLAT_ORIGIN_Y plat_origin_y
+#define PLAT_MAP_BOT (LINES - 2)
+
+/* ---------------- colour tables ---------------- */
+
+/* palette RGB (GRB555, intensity bit 0).  0..3 keep the IOCS default
+ * meaning (black/cyan/yellow/white) so B_PUTMES text looks sane. */
+static const int default_palette_rgb[16] = {
+    PLAT_RGB(0, 0, 0),		/* 0 black */
+    PLAT_RGB(0, 31, 31),	/* 1 cyan */
+    PLAT_RGB(31, 31, 0),	/* 2 yellow */
+    PLAT_RGB(31, 31, 31),	/* 3 white */
+    PLAT_RGB(31, 0, 0),		/* 4 red */
+    PLAT_RGB(0, 31, 0),		/* 5 green */
+    PLAT_RGB(8, 8, 31),		/* 6 blue */
+    PLAT_RGB(31, 0, 31),	/* 7 magenta */
+    PLAT_RGB(31, 16, 0),	/* 8 orange */
+    PLAT_RGB(16, 31, 16),	/* 9 light green */
+    PLAT_RGB(16, 16, 31),	/* 10 light blue */
+    PLAT_RGB(31, 16, 24),	/* 11 pink */
+    PLAT_RGB(10, 10, 10),	/* 12 dark grey */
+    PLAT_RGB(24, 24, 24),	/* 13 grey */
+    PLAT_RGB(31, 28, 16),	/* 14 pale yellow */
+    PLAT_RGB(24, 24, 31)	/* 15 pale blue-white */
+};
+
+/* category -> palette.  UI categories stay within 0..3.
+ * The built-in default scheme matches the bundled
+ * COLOR.TXT. */
+static const unsigned char default_cat_color[PLAT_CAT_MAX] = {
+    3,				/* MSG white */
+    3,				/* STATUS white */
+    3,				/* LIST white */
+    1,				/* PROMPT cyan */
+    3,				/* WALL white */
+    12,				/* FLOOR dark grey */
+    13,				/* PASSAGE grey */
+    1,				/* DOOR cyan */
+    14,				/* STAIRS pale yellow */
+    4,				/* TRAP red */
+    9,				/* PLAYER light green */
+    10,				/* MONSTER light blue */
+    7,				/* DETECTED magenta */
+    14,				/* GOLD pale yellow */
+    14,				/* WEAPON pale yellow */
+    14,				/* ARMOR pale yellow */
+    14,				/* POTION pale yellow */
+    14,				/* SCROLL pale yellow */
+    14,				/* RING pale yellow */
+    14,				/* STICK pale yellow */
+    14,				/* FOOD pale yellow */
+    10,				/* AMULET light blue */
+    7				/* MAGIC magenta */
+};
+
+static int palette_rgb[16];
+static unsigned char cat_color[PLAT_CAT_MAX];
+static unsigned char cat_attr[PLAT_CAT_MAX];	/* PLAT_ATTR_* per category */
+static int colors_ready;
+static int monochrome;
+
+/* Hardware value for a palette entry, honouring monochrome. */
+static int hw_palette_rgb(int palette)
+{
+    if (monochrome)
+	return palette == 0 ? PLAT_RGB(0, 0, 0) : PLAT_RGB(31, 31, 31);
+    return palette_rgb[palette];
+}
+
+static void ensure_colors(void)
+{
+    if (!colors_ready) {
+	memcpy(palette_rgb, default_palette_rgb, sizeof(palette_rgb));
+	memcpy(cat_color, default_cat_color, sizeof(cat_color));
+	memset(cat_attr, 0, sizeof(cat_attr));
+	colors_ready = 1;
+    }
+}
+
+static int initialised;
+static int saved_consol_x2 = 95, saved_consol_y2 = 30;
+static int saved_palette[16];
+static int saved_fnkmod = -1;
+
+int plat_set_cat_color(int cat, int palette)
+{
+    ensure_colors();
+    if (cat < 0 || cat >= PLAT_CAT_MAX || palette < 0 || palette > 15)
+	return -1;
+    if (cat < PLAT_CAT_UI_MAX && palette > 3)
+	return -1;		/* B_PUTMES can only reach palette 0..3 */
+    cat_color[cat] = (unsigned char)palette;
+    plat_invalidate();
+    return 0;
+}
+
+int plat_cat_color(int cat)
+{
+    ensure_colors();
+    if (cat < 0 || cat >= PLAT_CAT_MAX)
+	return 3;
+    return cat_color[cat];
+}
+
+void plat_set_palette_rgb(int palette, int rgb)
+{
+    ensure_colors();
+    if (palette < 0 || palette > 15)
+	return;
+    palette_rgb[palette] = rgb;
+    if (initialised)
+	_iocs_tpalet2(palette, hw_palette_rgb(palette));
+}
+
+int plat_palette_rgb(int palette)
+{
+    ensure_colors();
+    if (palette < 0 || palette > 15)
+	return 0;
+    return palette_rgb[palette];
+}
+
+void plat_apply_palette(void)
+{
+    int i;
+    ensure_colors();
+    for (i = 0; i < 16; i++)
+	_iocs_tpalet2(i, hw_palette_rgb(i));
+}
+
+int plat_set_cat_attr(int cat, int attr)
+{
+    ensure_colors();
+    if (cat < 0 || cat >= PLAT_CAT_MAX)
+	return -1;
+    if (attr & ~(PLAT_ATTR_REVERSE | PLAT_ATTR_BOLD))
+	return -1;
+    cat_attr[cat] = (unsigned char)attr;
+    plat_invalidate();
+    return 0;
+}
+
+int plat_cat_attr(int cat)
+{
+    ensure_colors();
+    if (cat < 0 || cat >= PLAT_CAT_MAX)
+	return 0;
+    return cat_attr[cat];
+}
+
+void plat_reset_colors(void)
+{
+    colors_ready = 0;
+    ensure_colors();
+    if (initialised)
+	plat_apply_palette();
+    plat_invalidate();
+}
+
+int plat_default_palette_rgb(int palette)
+{
+    if (palette < 0 || palette > 15)
+	return 0;
+    return default_palette_rgb[palette];
+}
+
+int plat_default_cat_color(int cat)
+{
+    if (cat < 0 || cat >= PLAT_CAT_MAX)
+	return 3;
+    return default_cat_color[cat];
+}
+
+int plat_default_cat_attr(int cat)
+{
+    (void)cat;
+    return 0;
+}
+
+void plat_set_monochrome(int on)
+{
+    on = on ? 1 : 0;
+    if (monochrome == on)
+	return;
+    monochrome = on;
+    if (initialised)
+	plat_apply_palette();
+    /* no plat_invalidate() -- wrefresh notices the
+     * monochrome change via phys_mono and redraws every cell
+     * (colour resolution changed), but skips the TVRAM plane
+     * clear when the same window stays on screen. */
+    plat_redraw_current();
+}
+
+int plat_monochrome(void)
+{
+    return monochrome;
+}
+
+/* ---------------- windows ---------------- */
+
+static WINDOW stdscr_win;
+static WINDOW scratch_win;
+static int scratch_used;
+WINDOW *stdscr = &stdscr_win;
+WINDOW *curscr = &stdscr_win;
+
+/* physical screen shadow for diffing */
+static struct plat_cell phys[PLAT_ROWS][PLAT_COLS];
+static int phys_valid;
+static WINDOW *phys_win;
+static int phys_hybrid;		/* face layout phys was drawn with */
+static unsigned long phys_text_rows;
+static int phys_mono = -1;	/* monochrome state phys was drawn in */
+static int last_diff;
+
+static void win_blank(WINDOW *win)
+{
+    int y, x;
+    for (y = 0; y < PLAT_ROWS; y++)
+	for (x = 0; x < PLAT_COLS; x++) {
+	    win->cell[y][x].ch = ' ';
+	    win->cell[y][x].cat = PLAT_CAT_MSG;
+	    win->cell[y][x].attr = 0;
+	}
+    win->_cury = 0;
+    win->_curx = 0;
+    win->attr = 0;
+    win->text_rows = 0;
+}
+
+WINDOW *newwin(int lines, int cols, int y, int x)
+{
+    (void)lines; (void)cols; (void)y; (void)x;
+    /* the game creates exactly one scratch window (hw), full screen */
+    if (!scratch_used) {
+	scratch_used = 1;
+	win_blank(&scratch_win);
+	scratch_win.cat = PLAT_CAT_LIST;
+	scratch_win.hybrid = 0;
+	scratch_win.clearok = 1;
+    }
+    return &scratch_win;
+}
+
+int delwin(WINDOW *win)
+{
+    (void)win;
+    return 0;
+}
+
+int wmove(WINDOW *win, int y, int x)
+{
+    if (y < 0) y = 0;
+    if (y >= LINES) y = LINES - 1;
+    if (x < 0) x = 0;
+    if (x >= COLS) x = COLS - 1;
+    win->_cury = y;
+    win->_curx = x;
+    return 0;
+}
+
+int move(int y, int x) { return wmove(stdscr, y, x); }
+int getcury(WINDOW *win) { return win->_cury; }
+int getcurx(WINDOW *win) { return win->_curx; }
+void plat_wset_cat(WINDOW *win, int cat) { win->cat = cat; }
+
+static int is_sjis_lead(int c)
+{
+    return (c >= 0x81 && c <= 0x9f) || (c >= 0xe0 && c <= 0xfc);
+}
+
+static void put_cell(WINDOW *win, int ch, int cat)
+{
+    int y = win->_cury, x = win->_curx;
+    int wide = (ch > 0xff);
+    if (wide && x >= COLS - 1) {
+	/* no room for a wide char: pad and wrap */
+	win->cell[y][x].ch = ' ';
+	win->cell[y][x].cat = (unsigned char)cat;
+	win->cell[y][x].attr = (unsigned char)win->attr;
+	x = 0;
+	if (y < LINES - 1) y++;
+	win->_cury = y;
+    }
+    win->cell[y][x].ch = (unsigned short)ch;
+    win->cell[y][x].cat = (unsigned char)cat;
+    win->cell[y][x].attr = (unsigned char)win->attr;
+    x++;
+    if (wide) {
+	win->cell[y][x].ch = 0;	/* continuation */
+	win->cell[y][x].cat = (unsigned char)cat;
+	win->cell[y][x].attr = (unsigned char)win->attr;
+	x++;
+    }
+    if (x >= COLS) {
+	x = 0;
+	if (y < LINES - 1)
+	    y++;
+	else
+	    x = COLS - 1;	/* clamp at bottom-right, no scroll */
+    }
+    win->_cury = y;
+    win->_curx = x;
+}
+
+int plat_waddch_cat(WINDOW *win, int ch, int cat)
+{
+    if (ch == '\n') {
+	win->_curx = 0;
+	if (win->_cury < LINES - 1)
+	    win->_cury++;
+	return 0;
+    }
+    if (ch == '\r') { win->_curx = 0; return 0; }
+    if (ch == '\t') {
+	int nx = (win->_curx + 8) & ~7;
+	win->_curx = nx >= COLS ? COLS - 1 : nx;
+	return 0;
+    }
+    if (ch == '\b') {
+	if (win->_curx > 0) win->_curx--;
+	return 0;
+    }
+    if (ch < 0x20 || ch == 0x7f)
+	ch = '?';
+    put_cell(win, ch, cat);
+    return 0;
+}
+
+static int auto_map_cat = 1;
+
+void plat_set_auto_map_cat(int on) { auto_map_cat = on; }
+int plat_auto_map_cat(void) { return auto_map_cat; }
+
+void plat_set_text_rows(WINDOW *win, unsigned long mask)
+{
+    win->text_rows = mask;
+}
+
+void plat_cell_mapface(WINDOW *win, int y, int x)
+{
+    if (y < 0 || y >= LINES || x < 0 || x >= COLS)
+	return;
+    win->cell[y][x].attr |= PLAT_ATTR_MAPFACE;
+}
+
+long plat_ticks(void)
+{
+    struct iocs_time t = _iocs_ontime();
+    return (long)t.day * 8640000L + (long)t.sec;
+}
+
+/* Category from map glyph.  Only used for plain curses writes on
+ * stdscr map rows; see plat.h. */
+static int auto_cat_for(WINDOW *win, int ch)
+{
+    if (win->attr & PLAT_ATTR_REVERSE)
+	return PLAT_CAT_DETECTED;	/* SEEMONST standout */
+    if (ch >= 'A' && ch <= 'Z')
+	return PLAT_CAT_MONSTER;
+    switch (ch) {
+    case '-': case '|': return PLAT_CAT_WALL;
+    case '.': return PLAT_CAT_FLOOR;
+    case '#': return PLAT_CAT_PASSAGE;
+    case '+': return PLAT_CAT_DOOR;
+    case '%': return PLAT_CAT_STAIRS;
+    case '^': return PLAT_CAT_TRAP;
+    case '@': return PLAT_CAT_PLAYER;
+    case '*': return PLAT_CAT_GOLD;
+    case ')': return PLAT_CAT_WEAPON;
+    case ']': return PLAT_CAT_ARMOR;
+    case '!': return PLAT_CAT_POTION;
+    case '?': return PLAT_CAT_SCROLL;
+    case '=': return PLAT_CAT_RING;
+    case '/': return PLAT_CAT_STICK;
+    case ':': return PLAT_CAT_FOOD;
+    case ',': return PLAT_CAT_AMULET;
+    case '$': return PLAT_CAT_MAGIC;
+    default: return PLAT_CAT_MSG;
+    }
+}
+
+int waddch(WINDOW *win, int ch)
+{
+    if (auto_map_cat && win->hybrid &&
+	win->_cury >= PLAT_MAP_TOP && win->_cury <= PLAT_MAP_BOT &&
+	ch >= 0x20 && ch < 0x7f)
+	return plat_waddch_cat(win, ch, auto_cat_for(win, ch));
+    return plat_waddch_cat(win, ch, win->cat);
+}
+int addch(int ch) { return waddch(stdscr, ch); }
+
+int mvwaddch(WINDOW *win, int y, int x, int ch)
+{
+    wmove(win, y, x);
+    return waddch(win, ch);
+}
+
+int mvaddch(int y, int x, int ch) { return mvwaddch(stdscr, y, x, ch); }
+
+int plat_mvaddch_cat(int y, int x, int ch, int cat)
+{
+    wmove(stdscr, y, x);
+    return plat_waddch_cat(stdscr, ch, cat);
+}
+
+int waddstr(WINDOW *win, const char *str)
+{
+    const unsigned char *s = (const unsigned char *)str;
+    while (*s) {
+	if (is_sjis_lead(*s) && s[1]) {
+	    put_cell(win, (s[0] << 8) | s[1], win->cat);
+	    s += 2;
+	} else {
+	    waddch(win, *s);
+	    s++;
+	}
+    }
+    return 0;
+}
+
+int addstr(const char *str) { return waddstr(stdscr, str); }
+
+int mvwaddstr(WINDOW *win, int y, int x, const char *str)
+{
+    wmove(win, y, x);
+    return waddstr(win, str);
+}
+
+int mvaddstr(int y, int x, const char *str)
+{
+    return mvwaddstr(stdscr, y, x, str);
+}
+
+int wstandout(WINDOW *win) { win->attr |= PLAT_ATTR_REVERSE; return 0; }
+int wstandend(WINDOW *win) { win->attr &= ~PLAT_ATTR_REVERSE; return 0; }
+int standout(void) { return wstandout(stdscr); }
+int standend(void) { return wstandend(stdscr); }
+
+int wclear(WINDOW *win)
+{
+    int keep_cat = win->cat, keep_hybrid = win->hybrid;
+    win_blank(win);
+    win->cat = keep_cat;
+    win->hybrid = keep_hybrid;
+    win->clearok = 1;
+    return 0;
+}
+
+int clear(void) { return wclear(stdscr); }
+
+int wclrtoeol(WINDOW *win)
+{
+    int x;
+    for (x = win->_curx; x < COLS; x++) {
+	win->cell[win->_cury][x].ch = ' ';
+	win->cell[win->_cury][x].cat = (unsigned char)win->cat;
+	win->cell[win->_cury][x].attr = 0;
+    }
+    return 0;
+}
+
+int clrtoeol(void) { return wclrtoeol(stdscr); }
+
+int clearok(WINDOW *win, int flag)
+{
+    if (win == curscr)
+	stdscr->clearok = flag;
+    else
+	win->clearok = flag;
+    return 0;
+}
+
+int touchwin(WINDOW *win) { win->clearok = 1; return 0; }
+int leaveok(WINDOW *win, int flag) { (void)win; (void)flag; return 0; }
+
+int winch(WINDOW *win)
+{
+    return win->cell[win->_cury][win->_curx].ch;
+}
+
+int inch(void) { return winch(stdscr); }
+
+int mvinch(int y, int x)
+{
+    /* curses semantics: mvinch is move(y, x) followed by inch(),
+     * so the cursor ends up at (y, x).  leave_room() relies on
+     * this: it switches on mvinch(y, x) and then addch()es the
+     * replacement glyph at the same cell.  Without the move the
+     * addch()es ran on sequentially from the previous cursor
+     * position and overwrote wall cells after leaving a room. */
+    if (y < 0 || y >= LINES || x < 0 || x >= COLS)
+	return ' ';
+    wmove(stdscr, y, x);
+    return stdscr->cell[y][x].ch;
+}
+
+void plat_invalidate(void)
+{
+    phys_valid = 0;
+}
+
+int plat_last_diff(void) { return last_diff; }
+
+/* ---------------- TVRAM rendering (map rows) ---------------- */
+
+#define TVRAM_BASE ((volatile unsigned char *)0xE00000)
+#define TVRAM_PLANE 0x20000
+#define TVRAM_ROWBYTES 128
+
+static unsigned char glyph[128][16];
+static int glyph_ready;
+
+static void glyph_init(void)
+{
+    int c;
+    struct iocs_fntbuf fb;
+    for (c = 0; c < 128; c++) {
+	if (c >= 0x20 && c < 0x7f) {
+	    _iocs_fntget(0, c, &fb);
+	    memcpy(glyph[c], fb.buffer, 16);
+	} else {
+	    memset(glyph[c], 0, 16);
+	}
+    }
+    memset(glyph[' '], 0, 16);
+    /* ANK 0x5c is a yen sign on the X68000; the game wants a
+     * backslash (tombstone art), so mirror the '/' glyph. */
+    for (c = 0; c < 16; c++) {
+	unsigned char b = glyph['/'][c], r = 0;
+	int i;
+	for (i = 0; i < 8; i++)
+	    if (b & (1 << i))
+		r |= 0x80 >> i;
+	glyph['\\'][c] = r;
+    }
+    glyph_ready = 1;
+}
+
+/* Draw one ANK cell into the 4 text planes.  Reverse swaps fg/bg:
+ * planes whose colour bit is set get the inverted glyph pattern. */
+static void tv_cell(int x, int y, int ch, int color, int attr)
+{
+    const unsigned char *g;
+    volatile unsigned char *base;
+    int r, p;
+    if (ch > 0xff || ch < 0)
+	ch = '?';		/* map face is ANK by design */
+    g = glyph[ch & 0x7f];
+    if ((attr & PLAT_ATTR_REVERSE) && color == 0)
+	color = 3;		/* black-on-black would be invisible */
+    base = TVRAM_BASE + ((y + PLAT_ORIGIN_Y) * 16) * TVRAM_ROWBYTES +
+	   x + PLAT_ORIGIN_X;
+    for (p = 0; p < 4; p++) {
+	volatile unsigned char *dst = base + p * TVRAM_PLANE;
+	int bit = (color >> p) & 1;
+	for (r = 0; r < 16; r++) {
+	    unsigned char pat = g[r];
+	    if (attr & PLAT_ATTR_BOLD)
+		pat |= (unsigned char)(pat >> 1);
+	    if (attr & PLAT_ATTR_REVERSE)
+		dst[r * TVRAM_ROWBYTES] = bit ? (unsigned char)~pat : 0;
+	    else
+		dst[r * TVRAM_ROWBYTES] = bit ? pat : 0;
+	}
+    }
+}
+
+static void tv_clear_rows(int y0, int y1)
+{
+    int p, r;
+    for (p = 0; p < 4; p++)
+	for (r = (y0 + PLAT_ORIGIN_Y) * 16;
+	     r < (y1 + 1 + PLAT_ORIGIN_Y) * 16; r++)
+	    memset((void *)(TVRAM_BASE + p * TVRAM_PLANE +
+			    r * TVRAM_ROWBYTES + PLAT_ORIGIN_X),
+		   0, COLS);
+}
+
+/* ---------------- B_PUTMES rendering (text rows) ---------------- */
+
+/* Draw a run of cells [x0,x1) on row y via B_PUTMES.  All cells in
+ * the run share cat/attr; wide chars occupy 2 columns. */
+static void text_run(WINDOW *win, int y, int x0, int x1)
+{
+    char buf[PLAT_COLS * 2 + 1];
+    int n = 0, x, attr, pal;
+    struct plat_cell *c0 = &win->cell[y][x0];
+    pal = monochrome ? 3 : plat_cat_color(c0->cat);
+    if (pal > 3)
+	pal = 3;		/* text face cannot reach palette 4..15 */
+    attr = pal;
+    if ((c0->attr | plat_cat_attr(c0->cat)) & PLAT_ATTR_BOLD) attr |= 4;
+    if ((c0->attr | plat_cat_attr(c0->cat)) & PLAT_ATTR_REVERSE) attr |= 8;
+    for (x = x0; x < x1; x++) {
+	unsigned short ch = win->cell[y][x].ch;
+	if (ch == 0)
+	    continue;		/* wide-char continuation */
+	if (ch > 0xff) {
+	    buf[n++] = (char)(ch >> 8);
+	    buf[n++] = (char)(ch & 0xff);
+	} else {
+	    buf[n++] = (char)ch;
+	}
+    }
+    buf[n] = 0;
+    if (n > 0)
+	_iocs_b_putmes(attr, x0 + PLAT_ORIGIN_X, y + PLAT_ORIGIN_Y,
+			       (x1 - x0) - 1, buf);
+}
+
+static int cell_eq(const struct plat_cell *a, const struct plat_cell *b)
+{
+    return a->ch == b->ch && a->cat == b->cat && a->attr == b->attr;
+}
+
+static int row_is_map(WINDOW *win, int y)
+{
+    return win->hybrid && y >= PLAT_MAP_TOP && y <= PLAT_MAP_BOT &&
+	!(win->text_rows & (1UL << y));
+}
+
+int wrefresh(WINDOW *win)
+{
+    int full, y, x, diff = 0;
+    if (!initialised)
+	plat_init();
+    full = win->clearok || !phys_valid || phys_win != win ||
+	phys_mono != monochrome ||
+	phys_hybrid != win->hybrid ||
+	phys_text_rows != win->text_rows;
+    if (full) {
+	/* B_PUTMES only addresses palette bits 0..1, so clear
+	 * all 4 planes of every text-face row first to guarantee
+	 * no map-colour residue (B_PUTMES alone does not
+	 * clear the upper planes).  This covers
+	 * switching to a full-screen text window (hw) and the
+	 * text rows of a hybrid window (tombstone name /
+	 * killer rows, victory screen) alike; the full redraw
+	 * below repaints every cell of those rows. */
+	int old = _iocs_b_super(0);
+	for (y = 0; y < LINES; y++)
+	    if (!row_is_map(win, y))
+		tv_clear_rows(y, y);
+	if (old > 0) _iocs_b_super(old);
+    }
+    for (y = 0; y < LINES; y++) {
+	if (row_is_map(win, y)) {
+	    int old = _iocs_b_super(0);
+	    for (x = 0; x < COLS; x++) {
+		struct plat_cell *c = &win->cell[y][x];
+		if (full || !cell_eq(c, &phys[y][x])) {
+		    tv_cell(x, y, c->ch ? c->ch : ' ',
+			    monochrome ? 3 : plat_cat_color(c->cat),
+			    c->attr | plat_cat_attr(c->cat));
+		    diff++;
+		}
+	    }
+	    if (old > 0) _iocs_b_super(old);
+	} else {
+	    x = 0;
+	    while (x < COLS) {
+		int x0, cat, attr;
+		/* skip unchanged cells (never split a wide char:
+		 * continuation cells compare equal with their lead) */
+		while (x < COLS && !full &&
+		       cell_eq(&win->cell[y][x], &phys[y][x]))
+		    x++;
+		if (x >= COLS)
+		    break;
+		/* A map-face cell inside a text row
+		 * (tombstone right slope) is drawn by direct
+		 * TVRAM write with the halfwidth ANK glyph;
+		 * B_PUTMES would show 0x5c as a yen sign.  The
+		 * text runs on either side stop before it
+		 * because its attr differs, and the explicit
+		 * check in the run loop below keeps that true
+		 * even if a future caller combines flags. */
+		if (win->cell[y][x].attr & PLAT_ATTR_MAPFACE) {
+		    struct plat_cell *c = &win->cell[y][x];
+		    int old = _iocs_b_super(0);
+		    tv_cell(x, y, c->ch ? c->ch : ' ',
+			    monochrome ? 3 : plat_cat_color(c->cat),
+			    c->attr | plat_cat_attr(c->cat));
+		    if (old > 0) _iocs_b_super(old);
+		    diff++;
+		    x++;
+		    continue;
+		}
+		/* back up to a wide-char lead if we landed on its
+		 * continuation cell */
+		if (win->cell[y][x].ch == 0 && x > 0)
+		    x--;
+		x0 = x;
+		cat = win->cell[y][x].cat;
+		attr = win->cell[y][x].attr;
+		while (x < COLS &&
+		       !(win->cell[y][x].attr & PLAT_ATTR_MAPFACE) &&
+		       win->cell[y][x].cat == cat &&
+		       win->cell[y][x].attr == attr &&
+		       (full || !cell_eq(&win->cell[y][x], &phys[y][x]) ||
+			win->cell[y][x].ch == 0))
+		    x++;
+		/* do not end a run between lead and continuation */
+		if (x < COLS && win->cell[y][x].ch == 0)
+		    x++;
+		text_run(win, y, x0, x);
+		diff += x - x0;
+	    }
+	}
+    }
+    memcpy(phys, win->cell, sizeof(phys));
+    phys_valid = 1;
+    phys_win = win;
+    phys_hybrid = win->hybrid;
+    phys_text_rows = win->text_rows;
+    phys_mono = monochrome;
+    win->clearok = 0;
+    last_diff = diff;
+    return 0;
+}
+
+int refresh(void) { return wrefresh(stdscr); }
+
+void plat_redraw_current(void)
+{
+    if (!initialised || !phys_valid || !phys_win)
+	return;
+    phys_win->clearok = 1;	/* full redraw with the new colours */
+    wrefresh(phys_win);
+}
+
+/* Clear the whole visible text area (96x32, all 4 planes) so
+ * no residue of the other geometry survives a switch. */
+static void tv_clear_visible(void)
+{
+    int old = _iocs_b_super(0);
+    int p, r;
+    for (p = 0; p < 4; p++)
+	for (r = 0; r < 512; r++)
+	    memset((void *)(TVRAM_BASE + p * TVRAM_PLANE +
+			    r * TVRAM_ROWBYTES), 0, 96);
+    if (old > 0) _iocs_b_super(old);
+}
+
+void plat_set_geometry(int wide)
+{
+    if (wide) {
+	LINES = 31;
+	COLS = 96;
+	plat_origin_x = 0;
+	plat_origin_y = 0;
+    } else {
+	LINES = 24;
+	COLS = 80;
+	plat_origin_x = 0;
+	plat_origin_y = 0;
+    }
+    if (!initialised)
+	return;
+    _iocs_b_consol(plat_origin_x, plat_origin_y,
+		   plat_origin_x + COLS - 1,
+		   plat_origin_y + LINES - 1);
+    tv_clear_visible();
+    phys_valid = 0;
+    phys_win = 0;
+    stdscr_win.text_rows = 0;	/* back to the game screen layout */
+    scratch_win.text_rows = 0;
+    stdscr_win.clearok = 1;
+    scratch_win.clearok = 1;
+}
+
+/* ---------------- lifecycle ---------------- */
+
+int plat_init(void)
+{
+    int r, i;
+    if (initialised)
+	return 0;
+    r = _iocs_b_consol(-1, -1, -1, -1);
+    if (r > 0) {
+	saved_consol_x2 = (r >> 16) & 0xff;
+	saved_consol_y2 = r & 0xff;
+    }
+    for (i = 0; i < 16; i++)
+	saved_palette[i] = _iocs_tpalet(i, -1);
+    saved_fnkmod = _dos_c_fnkmod(-1);
+    _dos_c_fnkmod(1);		/* hide function-key row (0 = shown) */
+    _iocs_b_consol(PLAT_ORIGIN_X, PLAT_ORIGIN_Y,
+		       PLAT_ORIGIN_X + COLS - 1,
+		       PLAT_ORIGIN_Y + LINES - 1);
+    _iocs_b_curoff();
+    _dos_c_curoff();
+    if (!glyph_ready)
+	glyph_init();
+    win_blank(&stdscr_win);
+    stdscr_win.cat = PLAT_CAT_MSG;
+    stdscr_win.hybrid = 1;
+    stdscr_win.clearok = 1;
+    phys_valid = 0;
+    phys_win = 0;
+    plat_apply_palette();
+    _iocs_b_clr_al();
+    /* clear the whole visible text area (96x32) so console residue
+     * outside the 80x24 game area does not show */
+    {
+	int old = _iocs_b_super(0);
+	int p, r;
+	for (p = 0; p < 4; p++)
+	    for (r = 0; r < 512; r++)
+		memset((void *)(TVRAM_BASE + p * TVRAM_PLANE +
+				r * TVRAM_ROWBYTES), 0, 96);
+	if (old > 0) _iocs_b_super(old);
+    }
+    initialised = 1;
+    plat_key_scan_init();
+    return 0;
+}
+
+void plat_shutdown(void)
+{
+    int i, old;
+    if (!initialised)
+	return;
+    old = _iocs_b_super(0);
+    tv_clear_rows(0, LINES - 1);
+    if (old > 0) _iocs_b_super(old);
+    for (i = 0; i < 16; i++)
+	_iocs_tpalet(i, saved_palette[i]);
+    _iocs_b_consol(0, 0, saved_consol_x2, saved_consol_y2);
+    if (saved_fnkmod >= 0)
+	_dos_c_fnkmod(saved_fnkmod);
+    _iocs_b_clr_al();
+    _iocs_b_locate(0, 0);
+    _iocs_b_color(3);
+    _iocs_b_curon();
+    _dos_c_curon();
+    initialised = 0;
+    phys_valid = 0;
+    phys_win = 0;
+}
+
+WINDOW *initscr(void)
+{
+    plat_init();
+    _endwin = 0;
+    return stdscr;
+}
+
+int endwin(void)
+{
+    plat_shutdown();
+    _endwin = 1;
+    return 0;
+}
+
+int noecho(void) { return 0; }	/* raw IOCS input never echoes */
+int echo(void) { return 0; }
+
+/* ---------------- small formatter (no printf) ---------------- */
+/* Positional placeholders (%1$s, %2$d, %2$*1$d, ...)
+ * let a message definition choose the order in which arguments
+ * appear, so word order is not fixed by the call site.  The
+ * formatter itself also accepts duplicate use of one argument
+ * and (as an extension) mixing positional and sequential
+ * placeholders, where sequential placeholders are numbered
+ * independently from 1; message definitions are stricter (see
+ * mesg.c: no mixing, no duplicates, no gaps).  At most
+ * FMT_MAXARGS arguments are collected; a placeholder beyond
+ * that, or a malformed one, is printed literally and consumes
+ * no argument.  Supported conversions: d i u x X c s, length
+ * l/h, flags - 0 + space (+ and space are parsed but, as
+ * before, not rendered), numeric or star width/precision
+ * (star may itself be positional: %2$*1$d, %1$.*2$s). */
+/* FMT-EXTRACT-BEGIN (host unit test extracts this section) */
+#define FMT_MAXARGS 16
+
+struct fmt_arg {
+    int type;			/* 0 unknown, 1 int, 2 long, 3 ulong, 4 ptr */
+    long l;
+    unsigned long ul;
+    const char *s;
+};
+
+struct fmt_spec {
+    int pos;			/* value position, 0 = sequential */
+    int left, zero;
+    int width;			/* numeric width (star: unused) */
+    int width_pos;		/* -1 numeric, 0 sequential star, >0 positional */
+    int prec;			/* numeric precision, -1 = none */
+    int prec_pos;		/* -1 numeric/none, 0 sequential star, >0 positional */
+    int islong;
+    int conv;			/* conversion letter, 0 = malformed */
+};
+
+/* Parse one placeholder; *pp points just past '%'.  Returns 1
+ * for a conversion, 0 for %% (literal), -1 for malformed. */
+static int fmt_parse(const char **pp, struct fmt_spec *sp)
+{
+    const char *p = *pp;
+    const char *q;
+    int v, bad = 0;
+
+    sp->pos = 0;
+    sp->left = sp->zero = 0;
+    sp->width = 0;
+    sp->width_pos = -1;
+    sp->prec = -1;
+    sp->prec_pos = -1;
+    sp->islong = 0;
+    sp->conv = 0;
+    if (*p == '%') {
+	*pp = p + 1;
+	return 0;
+    }
+    /* optional position: digits followed by '$' */
+    q = p;
+    v = 0;
+    while (*q >= '0' && *q <= '9') {
+	if (v < 1000)
+	    v = v * 10 + (*q - '0');
+	q++;
+    }
+    if (q > p && *q == '$') {
+	sp->pos = v;
+	if (v == 0)
+	    bad = 1;
+	p = q + 1;
+    }
+    while (*p == '-' || *p == '0' || *p == '+' || *p == ' ') {
+	if (*p == '-') sp->left = 1;
+	if (*p == '0') sp->zero = 1;
+	p++;
+    }
+    if (*p == '*') {
+	p++;
+	q = p;
+	v = 0;
+	while (*q >= '0' && *q <= '9') {
+	    if (v < 1000)
+		v = v * 10 + (*q - '0');
+	    q++;
+	}
+	if (q > p && *q == '$') {
+	    sp->width_pos = v;
+	    if (v == 0)
+		bad = 1;
+	    p = q + 1;
+	} else {
+	    sp->width_pos = 0;
+	}
+    } else {
+	while (*p >= '0' && *p <= '9')
+	    sp->width = sp->width * 10 + (*p++ - '0');
+    }
+    if (*p == '.') {
+	p++;
+	sp->prec = 0;
+	if (*p == '*') {
+	    p++;
+	    q = p;
+	    v = 0;
+	    while (*q >= '0' && *q <= '9') {
+		if (v < 1000)
+		    v = v * 10 + (*q - '0');
+		q++;
+	    }
+	    if (q > p && *q == '$') {
+		sp->prec_pos = v;
+		if (v == 0)
+		    bad = 1;
+		p = q + 1;
+	    } else {
+		sp->prec_pos = 0;
+	    }
+	} else {
+	    while (*p >= '0' && *p <= '9')
+		sp->prec = sp->prec * 10 + (*p++ - '0');
+	}
+    }
+    if (*p == 'l' || *p == 'h') {
+	sp->islong = (*p == 'l');
+	p++;
+    }
+    if (*p == '\0') {
+	*pp = p;
+	return -1;
+    }
+    sp->conv = (unsigned char)*p++;
+    *pp = p;
+    if (!strchr("diuxXcs", sp->conv))
+	return -1;
+    if (bad || sp->pos > FMT_MAXARGS || sp->width_pos > FMT_MAXARGS
+	|| sp->prec_pos > FMT_MAXARGS)
+	return -1;
+    return 1;
+}
+
+static int fmt_arg_type(const struct fmt_spec *sp)
+{
+    if (sp->conv == 's')
+	return 4;
+    if (sp->islong)
+	return (sp->conv == 'd' || sp->conv == 'i') ? 2 : 3;
+    return 1;
+}
+
+static void fmt_note_arg(struct fmt_arg *args, int *maxarg,
+			 int idx, int type)
+{
+    if (idx < 1 || idx > FMT_MAXARGS)
+	return;
+    if (args[idx - 1].type == 0)
+	args[idx - 1].type = type;
+    if (idx > *maxarg)
+	*maxarg = idx;
+}
+
+static int fmt_ulong(char *out, unsigned long v, int base, int upper)
+{
+    char tmp[16];
+    int n = 0, i;
+    if (v == 0)
+	tmp[n++] = '0';
+    while (v) {
+	int d = (int)(v % (unsigned long)base);
+	tmp[n++] = (char)(d < 10 ? '0' + d :
+			   (upper ? 'A' : 'a') + d - 10);
+	v /= (unsigned long)base;
+    }
+    for (i = 0; i < n; i++)
+	out[i] = tmp[n - 1 - i];
+    return n;
+}
+
+int plat_vformat(char *buf, int size, const char *fmt, va_list ap)
+{
+    struct fmt_arg args[FMT_MAXARGS];
+    const char *p;
+    int n = 0, i, seq, maxarg = 0;
+
+    for (i = 0; i < FMT_MAXARGS; i++) {
+	args[i].type = 0;
+	args[i].l = 0;
+	args[i].ul = 0;
+	args[i].s = NULL;
+    }
+    /* first pass: learn the type of each argument position */
+    p = fmt;
+    seq = 1;
+    while (*p) {
+	struct fmt_spec sp;
+	int r;
+	if (*p != '%') {
+	    p++;
+	    continue;
+	}
+	p++;
+	r = fmt_parse(&p, &sp);
+	if (r != 1)
+	    continue;
+	if (sp.width_pos >= 0)
+	    fmt_note_arg(args, &maxarg,
+			 sp.width_pos ? sp.width_pos : seq++, 1);
+	if (sp.prec_pos >= 0)
+	    fmt_note_arg(args, &maxarg,
+			 sp.prec_pos ? sp.prec_pos : seq++, 1);
+	fmt_note_arg(args, &maxarg, sp.pos ? sp.pos : seq++,
+		     fmt_arg_type(&sp));
+    }
+    /* collect the arguments in position order */
+    for (i = 0; i < maxarg; i++) {
+	switch (args[i].type) {
+	case 4:
+	    args[i].s = va_arg(ap, const char *);
+	    args[i].ul = (unsigned long)args[i].s;
+	    args[i].l = (long)args[i].ul;
+	    break;
+	case 2:
+	    args[i].l = va_arg(ap, long);
+	    args[i].ul = (unsigned long)args[i].l;
+	    break;
+	case 3:
+	    args[i].ul = va_arg(ap, unsigned long);
+	    args[i].l = (long)args[i].ul;
+	    break;
+	case 1:
+	    args[i].l = va_arg(ap, int);
+	    args[i].ul = (unsigned long)args[i].l;
+	    break;
+	default:	/* gap: size unknown; best effort */
+	    args[i].ul = va_arg(ap, unsigned long);
+	    args[i].l = (long)args[i].ul;
+	    break;
+	}
+    }
+#define EMIT(c) do { if (n < size - 1) buf[n] = (char)(c); n++; } while (0)
+    p = fmt;
+    seq = 1;
+    while (*p) {
+	struct fmt_spec sp;
+	const struct fmt_arg *a;
+	char numbuf[20];
+	const char *s;
+	int slen, pad, width, prec, r, idx;
+
+	if (*p != '%') {
+	    EMIT(*p++);
+	    continue;
+	}
+	p++;
+	r = fmt_parse(&p, &sp);
+	if (r == 0) {
+	    EMIT('%');
+	    continue;
+	}
+	if (r < 0) {
+	    EMIT('%');
+	    EMIT(sp.conv ? sp.conv : '?');
+	    continue;
+	}
+	width = sp.width;
+	if (sp.width_pos >= 0) {
+	    idx = sp.width_pos ? sp.width_pos : seq++;
+	    width = (idx >= 1 && idx <= FMT_MAXARGS)
+		? (int)args[idx - 1].l : 0;
+	    if (width < 0) {
+		sp.left = 1;
+		width = -width;
+	    }
+	}
+	prec = sp.prec;
+	if (sp.prec_pos >= 0) {
+	    idx = sp.prec_pos ? sp.prec_pos : seq++;
+	    prec = (idx >= 1 && idx <= FMT_MAXARGS)
+		? (int)args[idx - 1].l : -1;
+	}
+	idx = sp.pos ? sp.pos : seq++;
+	a = (idx >= 1 && idx <= FMT_MAXARGS) ? &args[idx - 1] : &args[0];
+	s = numbuf;
+	slen = 0;
+	switch (sp.conv) {
+	case 'd':
+	case 'i': {
+	    long v = a->l;
+	    unsigned long uv;
+	    if (v < 0) {
+		numbuf[slen++] = '-';
+		uv = (unsigned long)(-v);
+	    } else {
+		uv = (unsigned long)v;
+	    }
+	    slen += fmt_ulong(numbuf + slen, uv, 10, 0);
+	    break;
+	}
+	case 'u':
+	    slen = fmt_ulong(numbuf, a->ul, 10, 0);
+	    break;
+	case 'x':
+	case 'X':
+	    slen = fmt_ulong(numbuf, a->ul, 16, sp.conv == 'X');
+	    break;
+	case 'c':
+	    numbuf[0] = (char)a->l;
+	    slen = 1;
+	    sp.zero = 0;
+	    break;
+	case 's': {
+	    const char *str = a->s;
+	    if (!str) str = "(null)";
+	    s = str;
+	    slen = 0;
+	    while (str[slen] && (prec < 0 || slen < prec))
+		slen++;
+	    sp.zero = 0;
+	    break;
+	}
+	}
+	pad = width > slen ? width - slen : 0;
+	if (!sp.left && !sp.zero)
+	    for (i = 0; i < pad; i++) EMIT(' ');
+	if (!sp.left && sp.zero) {
+	    i = 0;
+	    if (slen > 0 && s[0] == '-') { EMIT('-'); i = 1; }
+	    for (; pad > 0; pad--) EMIT('0');
+	    for (; i < slen; i++) EMIT(s[i]);
+	} else {
+	    for (i = 0; i < slen; i++) EMIT(s[i]);
+	    if (sp.left)
+		for (i = 0; i < pad; i++) EMIT(' ');
+	}
+    }
+#undef EMIT
+    if (size > 0)
+	buf[n < size ? n : size - 1] = 0;
+    return n;
+}
+/* FMT-EXTRACT-END */
+
+int plat_format(char *buf, int size, const char *fmt, ...)
+{
+    va_list ap;
+    int n;
+    va_start(ap, fmt);
+    n = plat_vformat(buf, size, fmt, ap);
+    va_end(ap);
+    return n;
+}
+
+int wprintw(WINDOW *win, const char *fmt, ...)
+{
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    plat_vformat(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    return waddstr(win, buf);
+}
+
+int printw(const char *fmt, ...)
+{
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    plat_vformat(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    return waddstr(stdscr, buf);
+}
+
+int mvwprintw(WINDOW *win, int y, int x, const char *fmt, ...)
+{
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    plat_vformat(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    return mvwaddstr(win, y, x, buf);
+}
+
+int mvprintw(int y, int x, const char *fmt, ...)
+{
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    plat_vformat(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    return mvwaddstr(stdscr, y, x, buf);
+}
+
+/* ---------------- input ---------------- */
+
+/*
+ * Polling input.  Key events are NOT
+ * taken from the B_KEYINP queue as a typeahead stream:
+ * plat_key_poll() scans all 16 BITSNS groups and reports
+ * only down-edges seen at poll time.  A key tapped and
+ * released while the game is busy (no poll in between) is
+ * lost; a key still held
+ * when polling resumes is reported once.  The queue is
+ * drained on every poll and used only as a character-code
+ * source for an edge seen in the same poll (Shift_JIS /
+ * JIS symbol codes keep coming from the ROM table); stale
+ * queued events with no matching edge are discarded.
+ * Modifiers come from the BITSNS level of the Shift (0x70)
+ * / Ctrl (0x71) scans plus B_SFTSNS, so Shift+cursor and
+ * Shift+tenkey (which produce no usable queued event on
+ * XM6) are synthesised from the edge
+ * itself.  Simultaneous edges are captured into a small
+ * pending list so a chord is not half-lost.
+ */
+
+static unsigned char bits_now[16], bits_prev[16];
+static struct plat_key pending[8];
+static int pending_head, pending_count;
+
+static int bit_of(const unsigned char *bits, int scan)
+{
+    if (scan < 0 || scan >= 128)
+	return 0;
+    return (bits[scan >> 3] >> (scan & 7)) & 1;
+}
+
+static void bits_update(void)
+{
+    int g;
+    for (g = 0; g < 16; g++)
+	bits_now[g] = (unsigned char)_iocs_bitsns(g);
+}
+
+int plat_mods(void)
+{
+    int s = _iocs_b_sftsns();
+    int grp = _iocs_bitsns(PLAT_SCAN_SHIFT >> 3);
+    int m = 0;
+    if (s & 1) m |= PLAT_MOD_SHIFT;
+    if (s & 2) m |= PLAT_MOD_CTRL;
+    if (grp & (1 << (PLAT_SCAN_SHIFT & 7))) m |= PLAT_MOD_SHIFT;
+    if (grp & (1 << (PLAT_SCAN_CTRL & 7))) m |= PLAT_MOD_CTRL;
+    return m;
+}
+
+/* Fallback scan->code map (JIS layout), used only when the
+ * queue carries no code for an edge (Shift+direction etc.).
+ * Index is the scan code; pairs are unshifted/shifted. */
+static const char keymap[][2] = {
+    {0,0}, {0x1b,0x1b}, {'1','!'}, {'2','"'}, {'3','#'}, {'4','$'},
+    {'5','%'}, {'6','&'}, {'7','\''}, {'8','('}, {'9',')'}, {'0',0},
+    {'-','='}, {'^','~'}, {'\\','|'}, {0x08,0x08},	/* 00-0f */
+    {0x09,0x09}, {'q','Q'}, {'w','W'}, {'e','E'}, {'r','R'}, {'t','T'},
+    {'y','Y'}, {'u','U'}, {'i','I'}, {'o','O'}, {'p','P'}, {'@','`'},
+    {'[','{'}, {0x0d,0x0d}, {'a','A'}, {'s','S'},	/* 10-1f */
+    {'d','D'}, {'f','F'}, {'g','G'}, {'h','H'}, {'j','J'}, {'k','K'},
+    {'l','L'}, {';','+'}, {':','*'}, {']','}'}, {'z','Z'}, {'x','X'},
+    {'c','C'}, {'v','V'}, {'b','B'}, {'n','N'},	/* 20-2f */
+    {'m','M'}, {',','<'}, {'.','>'}, {'/','?'}, {'_',0}, {' ',' '},
+    {0,0}, {0,0}, {0,0}, {0,0}, {0,0},			/* 36-3a */
+    {0,0}, {0,0}, {0,0}, {0,0}, {0,0},			/* 3b-3f cursor/clr */
+    {'/','/'}, {'*','*'}, {'-','-'}, {'7','7'}, {'8','8'}, {'9','9'},
+    {'+','+'}, {'4','4'}, {'5','5'}, {'6','6'}, {'=','='}, {'1','1'},
+    {'2','2'}, {'3','3'}, {0x0d,0x0d}, {'0','0'},	/* 40-4f tenkey */
+    {',',','}, {'.','.'},				/* 50-51 */
+};
+
+static int fallback_code(int scan, int mods)
+{
+    int c;
+    if (scan < 0 || scan >= (int)(sizeof(keymap) / sizeof(keymap[0])))
+	return 0;
+    c = keymap[scan][(mods & PLAT_MOD_SHIFT) ? 1 : 0];
+    if ((mods & PLAT_MOD_CTRL) && c >= 'a' && c <= 'z')
+	return c - 'a' + 1;
+    if ((mods & PLAT_MOD_CTRL) && c >= 'A' && c <= 'Z')
+	return c - 'A' + 1;
+    return c;
+}
+
+int plat_key_poll(struct plat_key *key)
+{
+    static signed char qcode[128];
+    int scan, mods, k;
+
+    if (pending_count > 0) {
+	*key = pending[pending_head];
+	pending_head = (pending_head + 1) & 7;
+	pending_count--;
+	return 1;
+    }
+    bits_update();
+    /* drain the queue: codes only, no typeahead */
+    memset(qcode, -1, sizeof(qcode));
+    while (_iocs_b_keysns() != 0) {
+	k = _iocs_b_keyinp();
+	if (((k >> 8) & 0xff) < 0x80)
+	    qcode[(k >> 8) & 0xff] = (signed char)(k & 0xff);
+    }
+    mods = plat_mods();
+    for (scan = 1; scan < 0x80; scan++) {
+	if (!bit_of(bits_now, scan) || bit_of(bits_prev, scan))
+	    continue;
+	if (pending_count >= 8)
+	    break;
+	k = pending_count;
+	pending[(pending_head + k) & 7].scan = scan;
+	pending[(pending_head + k) & 7].code =
+	    (qcode[scan] > 0) ? qcode[scan] : fallback_code(scan, mods);
+	pending[(pending_head + k) & 7].mods = mods;
+	pending_count++;
+    }
+    memcpy(bits_prev, bits_now, sizeof(bits_now));
+    if (pending_count == 0)
+	return 0;
+    *key = pending[pending_head];
+    pending_head = (pending_head + 1) & 7;
+    pending_count--;
+    return 1;
+}
+
+static int is_modifier_event(int scan)
+{
+    return scan == PLAT_SCAN_SHIFT || scan == PLAT_SCAN_CTRL;
+}
+
+void plat_key_wait(struct plat_key *key)
+{
+    for (;;) {
+	if (plat_key_poll(key) && !is_modifier_event(key->scan))
+	    return;
+    }
+}
+
+void plat_key_flush(void)
+{
+    while (_iocs_b_keysns() != 0)
+	_iocs_b_keyinp();
+    bits_update();
+    memcpy(bits_prev, bits_now, sizeof(bits_now));
+    pending_head = pending_count = 0;
+}
+
+void plat_key_scan_init(void)
+{
+    bits_update();
+    memcpy(bits_prev, bits_now, sizeof(bits_now));
+    pending_head = pending_count = 0;
+}
+
+void plat_key_scan(void)
+{
+    /* refresh the level only; edges stay pending for poll */
+    bits_update();
+}
+
+int plat_key_down(int scan) { return bit_of(bits_now, scan); }
+
+/* Any non-modifier key currently held (BITSNS level, after a
+ * plat_key_scan()).  Used by the --More-- drain/release waits. */
+int plat_any_key_down(void)
+{
+    int scan;
+    for (scan = 0; scan < 0x80; scan++) {
+        if (scan == PLAT_SCAN_SHIFT || scan == PLAT_SCAN_CTRL)
+            continue;
+        if (bit_of(bits_now, scan))
+            return 1;
+    }
+    return 0;
+}
+int plat_key_pressed(int scan)
+{
+    return bit_of(bits_now, scan) && !bit_of(bits_prev, scan);
+}
+int plat_key_released(int scan)
+{
+    return !bit_of(bits_now, scan) && bit_of(bits_prev, scan);
+}

@@ -1,0 +1,22 @@
+# Copyright (c) 2026 YagenNankoz
+# BSD 3-clause; see LICENSE.
+# Rogue 5.2 (X68000) option file
+# key = value ; comment.  Booleans: true/false.
+# mesg/color select the message / colour definition files.
+# This sample holds the built-in defaults; the game creates
+# ROGUE52.OPT with these values on first startup if it is missing,
+# and rewrites only the value part of known-key lines when options
+# change (comments, unknown lines and order are preserved).
+terse = false
+flush = false
+jump = false
+step = false
+askme = true
+passgo = true
+mono = false
+name = 
+fruit = slime-mold
+file = rogue.sav
+mesg = MESG_E.TXT
+color = COLOR.TXT
+wide = false

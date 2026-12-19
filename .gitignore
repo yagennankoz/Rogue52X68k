@@ -1,0 +1,14 @@
+*.o
+*.X.elf
+src/ROGUE52.X
+rogue.sav
+*.sav
+ROGUE52.SCR
+ROGUE52W.SCR
+*.SCT
+*.TMP
+__pycache__/
+docs/
+tools/gen_mesg_j.py
+release/
+.*.mdview.html

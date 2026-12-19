@@ -1,0 +1,185 @@
+# Rogue 5.2 for X68000
+
+A port of **Rogue 5.2** (Toy / Arnold / Wichman, the 4.1BSD version from
+around 1982) to the X68000. It runs as a Human68k `.X` executable.
+
+Japanese README: [README.md](README.md) / Game manual: [MANUAL.en.md](MANUAL.en.md)
+
+## Requirements
+
+- X68000 (10 MHz, 1 MB RAM standard configuration assumed)
+- Human68k
+- Display: 80x24 in normal mode, 96x31 in wide mode (see below)
+
+## Contents
+
+The `bin/` directory holds the executable set.
+
+| File | Description |
+|---|---|
+| `ROGUE52.X` | Executable (186,894 bytes, MD5 `cc57afdeef4a9a429c97afe379356801`) |
+| `MESG_E.TXT` | English message definitions |
+| `MESG_J.TXT` | Japanese message definitions (Shift_JIS) |
+| `COLOR.TXT` | Colour definitions |
+| `ROGUE52.OPT` | Sample option file with the defaults |
+
+Put these in one directory and run `ROGUE52.X`. The game also runs
+without the definition files, using the built-in defaults (English
+messages and the default colour scheme). For Japanese, select
+`MESG_J.TXT` as the message file on the options screen (`o`), or edit
+the `mesg =` line in `ROGUE52.OPT`.
+
+## How to play
+
+Descend into the Dungeons of Doom, retrieve the Amulet of Yendor, and
+bring it back to the surface. See [MANUAL.en.md](MANUAL.en.md) for the
+command list, items, and monsters. Press `?` in game for help.
+
+Key points:
+
+- Movement: vi keys (h/j/k/l/y/u/b/n), cursor keys, and tenkey
+- Shift+direction for a plain run, Ctrl+direction for a careful run
+  (pressing another key during a run stops it and is consumed)
+- In item-use commands, `*` opens a list you can select from directly
+- Ctrl-P redisplays the last message, DEL redraws the screen
+- On the ranking screen, SPACE starts a new game and ESC exits
+- F10 toggles wizard mode (no password; using it disables scoring)
+
+## Options
+
+Press `o` for the options screen and select items by letter key.
+Settings persist in `ROGUE52.OPT`. In addition to the nine original
+options (terse / flush / jump / step / askme / passgo / name / fruit /
+file), this port adds:
+
+- `mono`: monochrome display (ignores colour definitions)
+- `mesg`: message definition file name
+- `color`: colour definition file name
+- `wide`: wide mode (96x31 display, 4x4 room grid)
+
+askme and passgo default to on (an existing `ROGUE52.OPT` takes
+precedence). Leaving the options screen reloads both definition files,
+so you can edit a file in place, enter and leave the options screen,
+and see the change immediately.
+
+## Wide mode
+
+A 96x31 screen with a 4x4 room grid instead of 3x3. Monster, item, and
+trap counts scale with the room count. The ranking is separate from
+normal mode (`ROGUE52W.SCR`). Changing the option asks whether to
+restart immediately.
+
+## Save and ranking
+
+- `S` saves the game (default file `rogue.sav`). Saves are single-use:
+  a successful restore deletes the save file. Restore is offered at
+  startup
+- Rankings persist in `ROGUE52.SCR` (`ROGUE52W.SCR` for wide mode).
+  Multiple entries under the same name are allowed. Wizard use and a
+  fixed seed given as an argument disable scoring
+
+## Definition files
+
+### Message definitions (MESG_E.TXT / MESG_J.TXT)
+
+881 messages are externally definable (numbered up to 951, with
+unused numbers left as gaps), in section-plus-number form:
+
+```
+[section]
+123 = "string with %s"
+```
+
+- Numbers are stable and shared between languages
+- Format specifiers: `%s` / `%d` / `%c` / `%ld` / `%%`, width, and
+  positional forms `%1$s`, `%2$d`, `%2$*1$d` (positional width) to
+  reorder arguments. Reusing the same argument positionally is not
+  allowed (positions up to 16)
+- The ranking sentences (917-922) and item-name templates
+  (923-951) use named placeholders such as `%{name}s`,
+  `%{count}d`, and `%{cause}s`, so it is clear what each value
+  means. The available names are listed in the comments on each
+  entry in the definition files, and the same name may be reused.
+  An unknown name, or mixing named placeholders with positional or
+  sequential forms, falls back to the built-in default for that
+  entry only
+- An entry whose argument types/count differ from the built-in
+  default, or that exceeds its fixed slot capacity, falls back to the
+  built-in default for that entry only
+- The scroll-name syllable table, potion colours, ring stones, stick
+  materials, and monster names are also defined here. Already
+  generated scroll names keep the old language for the current game
+- The Japanese file is Shift_JIS. The parser is not Shift_JIS aware,
+  so a definition containing a character whose second byte is 0x5C
+  is rejected
+
+The Japanese translation master is `bin/MESG_J.TXT` itself; edit that
+file directly to change the translation.
+
+### Colour definitions (COLOR.TXT)
+
+A 16-colour palette plus 23 categories (wall, floor, passage, door,
+monster, item types, ...). Room floor and passage are separate
+categories.
+
+```
+[palette]
+12 = #505050
+[category]
+floor   = 12
+passage = 13
+```
+
+- Palette entries are `#RRGGBB` (quantised to 5 bits) or `r,g,b`
+  (each 0-31)
+- Text categories (msg/status/list/prompt) may only use palette 0-3
+- Missing or invalid entries fall back to the built-in defaults
+
+## Renamed monsters
+
+Nine AD&D-derived monster names were renamed (initial letters kept):
+
+| Letter | Original | New name |
+|---|---|---|
+| E | floating eye | evil eye |
+| F | violet fungi | flytrap |
+| I | invisible stalker | incorpreaper |
+| M | mimic | mockling |
+| P | purple worm | primewyrm |
+| Q | quasit | quillimp |
+| R | rust monster | rust-beetle |
+| U | umber hulk | ur-vile |
+| X | xorn | xenophage |
+
+## Known limitations
+
+- Input polls the key matrix, so short taps during processing and
+  fast pasting can be dropped (no typeahead)
+
+## Building
+
+Requires the elf2x68k cross toolchain (verified with m68k-xelf-gcc
+13.5.0): https://github.com/yunkya2/elf2x68k/
+
+```
+cd src
+make TOOLCHAIN=/path/to/elf2x68k/m68k-xelf/bin
+```
+
+Plain `make` works if `m68k-xelf-gcc` is on PATH. Python 3 is needed
+at link time (elf2x68k.py). The resulting `ROGUE52.X` is MD5-identical
+to the bundled `ROGUE52.X`.
+
+## Lineage and licence
+
+- Original: Rogue 5.2 (Michael Toy / Ken Arnold / Glenn Wichman,
+  Berkeley)
+- This port is based on the RogueForge reconstruction, which compiles
+  with a modified 4.1BSD toolchain to a byte-exact copy of the 4.1BSD
+  binary from the CSRG Archive CD-ROM (identifier names, comments,
+  and whitespace were inferred from other Rogue sources)
+- See [LICENSE](LICENSE) (BSD 3-clause). The porting work is
+  distributed under the same terms
+- See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party
+  components. No ROM, Human68k, or font data is bundled
+
