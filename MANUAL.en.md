@@ -11,13 +11,13 @@ You are an adventurer entering the Dungeons of Doom. Deep below lies the **Amule
 - Each level of the dungeon is generated at random. Go down the staircase (`%`) to descend. The amulet is placed on level 26 and on every level below that, one per level, for as long as you do not already carry it.
 - Once you hold the amulet you may climb stairs upward (`<`). Climbing from level 1 takes you out of the dungeon and wins the game.
 - If your hit points reach zero you die, and the game is over. Saving is only a way to stop and resume later; there is no going back after death (see "Saving and restoring").
-- At startup you are asked `Your name: `, or `Your name (rogue): ` with your previous name shown in parentheses. Press RETURN to accept the name shown (the very first time, the default is "rogue"); type a name to use a different one. The name you use is remembered as the `name` option, so it is offered again next time, and it is the name carved on the tombstone and entered in the ranking. If a saved game is restored, you are not asked for a name.
+- At startup you are asked `Your name: `, or `Your name (rogue): ` with your stored name shown in parentheses. Press RETURN to accept the name shown; type a name to use a different one. A name you type is remembered as the `name` option, so it is offered again next time, and it is the name carved on the tombstone and entered in the ranking. If no name is stored and you press RETURN without typing, you play under the message definition's default name ("rogue" in English), but that name is not stored and you are asked again next time. Erasing `name` completely on the options screen and pressing RETURN unsets it and removes its line from `ROGUE52.OPT`. If a saved game is restored, you are not asked for a name (with no stored name, the definition's default is used).
 
 You start with 12 hit points (12/12), strength 16, and experience level 1. Your pack holds a +1/+1 mace already in hand (item letter `a`), a +1/+0 short bow (`b`), 25 to 39 arrows (`c`), ring mail of armour class 6 already worn (`d`), and one ration of food (`e`).
 
 ## Starting the game
 
-Put `ROGUE52.X` and the definition files (`MESG_E.TXT`, `MESG_J.TXT`, `COLOR.TXT`, and `ROGUE52.OPT`) in one directory and run `ROGUE52.X`. A 10 MHz machine with 1 MB of memory is assumed. The game also runs without the definition files, using built-in defaults (English messages and the default colours). To play in Japanese, set the `mesg` option to `MESG_J.TXT` on the options screen (`o`), or edit the `mesg =` line in `ROGUE52.OPT`.
+Put `ROGUE52.X` and the definition files (`MESG_E.TXT`, `MESG_J.TXT`, `COLOR.TXT`, and `ROGUE52.OPT`) in one directory and run `ROGUE52.X`. A 10 MHz machine with 1 MB of memory is assumed. The game also runs without the definition files, using built-in defaults (English messages and the default colours). To play in Japanese, set the `mesg` option to `MESG_J.TXT` on the options screen (`o`), or add a `mesg = MESG_J.TXT` line to `ROGUE52.OPT`.
 
 - If a saved game exists, you are first asked `Restore your last game? ` (see "Saving and restoring"). Declining leads on to the name prompt.
 - After you enter your name, `Hello <name>, welcome to the dungeon of doom...` is shown while the first level is generated; a similar message appears while later levels are generated. Keys pressed during generation are not accepted.
@@ -154,7 +154,7 @@ An unrecognised key gives `Illegal command`.
 
 - Item commands ask, for example, `which object do you want to quaff? (* for list): `. Type the item's letter to choose it directly, or press `*` to open a list of the relevant items and select from the list by letter - the selection takes effect immediately, without returning to the prompt. The foot of the list shows `-- letter: use it, ESC: cancel --`. Only items of the relevant kind are listed (drop and identify list everything). If the list runs over one screen, SPACE or another non-letter key moves to the next page; on the last page a non-letter key returns to the prompt, and `*` goes back to the first page. ESC cancels. Prompts do not filter by what you actually carry. If you press `q` with no potion in your pack, the prompt still appears, and choosing the wrong kind of object is refused in words: `Yuk! Why would you want to drink that?` for drinking, `There is nothing on it to read` for reading, `It would be difficult to wrap that around a finger` for rings.
 - Typing a letter you do not carry gives `'x' is not a valid item` and asks again. Where a direction is asked for, any movement key, tenkey key, or cursor key answers; `.` (or tenkey `5`) means "on the spot".
-- In name entry and similar text input, BS deletes a character, including with Shift or Ctrl held.
+- In name entry and similar text input, a vertical caret bar between characters marks the insertion point and the left/right cursor keys move it for mid-line insertion; BS deletes left of the cursor and DEL deletes at the cursor. HOME/Ctrl-A and CLR/Ctrl-E go to the start/end of the line, and Ctrl-U clears it.
 
 ## Items
 
@@ -220,7 +220,7 @@ Quaff with `q`. Drinking identifies that kind. Choosing a non-potion gives `that
 | of paralysis | 10% | Unable to move for a few turns | `you can't move` |
 | of poison | 8% | Strength falls by 1-3 (a ring of sustain strength prevents this) | `you feel very sick now`; with a ring of sustain strength, `you feel momentarily sick` |
 | of gain strength | 15% | Strength rises by 1, and so does its maximum | `you feel stronger, now.  What bulging muscles!` |
-| of see invisible | 2% | Invisible monsters become visible for about 850 turns | `this potion tastes like %s juice` (`%s` is the fruit name, `slime-mold` by default; shown even if you can already see invisible) |
+| of see invisible | 2% | Invisible monsters become visible for about 850 turns | `this potion tastes like %s juice` (`%s` is the fruit name, taken from the message definition by default (`slime-mold` in the English definition); shown even if you can already see invisible) |
 | of healing | 15% | Restores experience level x d4 hit points; any excess raises maximum hit points by 1 | `you begin to feel better` |
 | of monster detection | 6% | For about 20 turns every monster on the level shows in reverse video | No dedicated message if monsters are present (they are shown in reverse video); if none, `you have a strange feeling for a moment` |
 | of magic detection | 6% | Shows where the magic items on this level are | If magic items are present, the display is headed `You sense the presence of magic on this level.--More--`; otherwise `you have a strange feeling for a moment, then it passes` |
@@ -307,7 +307,7 @@ Zapping a stick with no charges left shows `nothing happens`, whatever its kind;
 
 ### Food, gold, and the amulet
 
-- **Food** comes as a `ration of food` and as fruit (`slime-mold` by default; the `fruit` option renames it). Eating restores the hunger clock substantially (see "Hunger and food"). Eating fruit shows `my, that was a yummy %s` (`%s` is the fruit name). A ration has about a 30% chance of tasting awful, showing `yuk, this food tastes awful` and worth 1 experience point; otherwise it shows `yum, that tasted good`. Choosing a non-food item gives `that's Inedible!` when terse, otherwise `ugh, you would get ill if you ate that`.
+- **Food** comes as a `ration of food` and as fruit (named by the message definition by default, `slime-mold` in English; the `fruit` option renames it, and an explicitly set name survives definition switches; clearing it on the options screen unsets it and removes the `fruit` line from `ROGUE52.OPT`). Eating restores the hunger clock substantially (see "Hunger and food"). Eating fruit shows `my, that was a yummy %s` (`%s` is the fruit name). A ration has about a 30% chance of tasting awful, showing `yuk, this food tastes awful` and worth 1 experience point; otherwise it shows `yum, that tasted good`. Choosing a non-food item gives `that's Inedible!` when terse, otherwise `ugh, you would get ill if you ate that`.
 - **Gold** piles (`*`) are picked up by stepping on them. Deeper levels hold larger piles, and gold is the basis of your score.
 - **The Amulet of Yendor** (`,`) lies on level 26 and below while you do not carry it. Holding it lets you climb stairs, and climbing out from level 1 wins. While you carry it, the ordinary advance of hunger stops.
 
@@ -355,6 +355,7 @@ A monster's letter tells its kind, from `A` giant ant to `Z` zombie, in alphabet
 | Q | quillimp | 10-19 | 3 | 2 | 1d2/1d2/1d4 | 32 | 30% |
 | R | rust-beetle | 9-18 | 5 | 2 | none | 20 | 0% |
 | S | snake | 1-9 | 1 | 5 | 1d3 | 2 | 0% |
+| S | slime (with the `slime` option on) | 1-9 | 2 | 8 | 1d3 | 1 | 0% |
 | T | troll | 13-22 | 6 | 4 | 1d8/1d8/2d6 | 120 | 50% |
 | U | ur-vile | 18- | 8 | 2 | 3d4/3d4/2d5 | 200 | 40% |
 | V | vampire | 20- | 8 | 1 | 1d10 | 350 | 20% |
@@ -370,7 +371,7 @@ A monster's letter tells its kind, from `A` giant ant to `Z` zombie, in alphabet
 - **Flytrap**: does not move, but if its attack hits while you stand beside it, you are held fast, and each further hit does more damage than the last. Killing it frees you. It cannot hold you while you levitate. **Incorpreaper**: invisible. A potion or ring of see invisible reveals it. It wanders erratically, like a bat.
 - **Leprechaun**: a hit steals some of your gold and it vanishes (`your purse feels lighter`). The amount grows with depth, and bad luck can make it much larger. **Mockling**: disguised as an item, sitting still in the shape of a scroll, ring, or the like. Attacking it reveals it (`wait! That's a mockling!`), and that first blow always misses. A potion of monster detection or a scroll of aggravate monsters also strips the disguise.
 - **Nymph**: a hit steals one unequipped magic item and she vanishes (`she stole a scroll of identify!`). **Orc**: if a pile of gold lies in the same room, it goes for the gold before coming for you.
-- **Rust-beetle**: its touch does no damage to you, but each hit rusts the armour you wear, worsening its class by 1. Leather armor does not rust, and a ring of maintain armor stops rust entirely (`The rust vanishes instantly`). **Troll** and **vampire**: regenerate, recovering hit points every turn.
+- **Rust-beetle**: its touch does no damage to you, but each hit rusts the armour you wear, worsening its class by 1. Leather armor does not rust, and a ring of maintain armor stops rust entirely (`The rust vanishes instantly`). **Slime** (S, with the `slime` option on): the PC Rogue (Epyx) monster in the snake's place. It acts only every other turn unless it is next to you, when it attacks every turn. When your attack misses it, it divides with 74% probability: a fresh slime at full hit points appears on a free neighbouring cell, and the parent keeps its hit points. If it is boxed in, a neighbouring slime may divide instead. The more you miss, the more there are -- hit surely and finish it quickly, or run. **Troll** and **vampire**: regenerate, recovering hit points every turn.
 - **Ur-vile**: meeting its gaze as it comes into sight may confuse you for about 20-40 turns (`the ur-vile's gaze has confused you`). **Vampire**: a hit has a 30% chance of draining your life (`you suddenly feel weaker`): maximum hit points fall by 1-5, and current hit points by the same amount.
 - **Wraith**: a hit has a 15% chance of draining an experience level, and maximum hit points fall by 1-10 as well. Drained with no experience left, you die.
 
@@ -437,31 +438,31 @@ Hit points also return on their own during quiet turns away from combat. The int
 
 ## Options (`o`)
 
-Press `o` for the options screen. Each item is lettered; pressing its letter toggles a yes/no item in place, or opens a text edit for a string item (BS deletes; empty input leaves the value unchanged). SPACE or ESC leaves the screen. Changes take effect in the current game at once, and all thirteen settings persist in `ROGUE52.OPT`, so they are in force again at the next startup. An existing `ROGUE52.OPT` takes precedence over the defaults below.
+Press `o` for the options screen. Each item is lettered; pressing its letter toggles a yes/no item in place, or opens a text edit for a string item showing its current value, with a vertical caret bar between characters at the insertion point (cursor keys move, typing inserts at the cursor, BS deletes left of the cursor, DEL deletes at the cursor, HOME/Ctrl-A and CLR/Ctrl-E go to the start/end, Ctrl-U clears, RETURN confirms, ESC cancels). SPACE or ESC leaves the screen. Changes take effect in the current game at once, and all thirteen settings persist in `ROGUE52.OPT`, so they are in force again at the next startup. An existing `ROGUE52.OPT` takes precedence over the defaults below.
 
 | Option | Meaning | Default |
 |---|---|---|
 | terse | Shorten messages | off |
-| flush | Flush typeahead during battle (nearly inert in this port, which has no typeahead queue) | off |
 | jump | Show position only at the end of a run, skipping intermediate display | off |
 | step | Show inventories one line at a time | off |
 | askme | Ask for a name after using an unidentified item | on |
 | passgo | Follow turnings in passageways while running | on |
 | mono | Monochrome display, ignoring colour definitions | off |
-| name | Your name, offered at the startup prompt and used in the ranking and on the tombstone | (empty; "rogue" if never set) |
-| fruit | Name of your favourite fruit | slime-mold |
-| file | Save file name | rogue.sav |
-| mesg | Message definition file name | MESG_E.TXT |
-| color | Colour definition file name | COLOR.TXT |
+| name | Your name, offered at the startup prompt and used in the ranking and on the tombstone; the current value is shown for editing; erasing it all and pressing RETURN unsets it and removes its line from `ROGUE52.OPT` | (unset; pressing RETURN at the prompt then uses the definition's default name without storing it) |
+| fruit | Name of your favourite fruit; the current value is shown for editing; erasing it all and pressing RETURN unsets it and removes its line from `ROGUE52.OPT` | from the message definition (`slime-mold` in English) |
+| file | Save file name; the current value is shown for editing; erasing it all and pressing RETURN unsets it, removes its line from `ROGUE52.OPT`, and restores the default | rogue.sav |
+| mesg | Message definition file name; the current value is shown for editing; erasing it all and pressing RETURN unsets it, removes its line from `ROGUE52.OPT`, and restores the default | MESG_E.TXT |
+| color | Colour definition file name; the current value is shown for editing; erasing it all and pressing RETURN unsets it, removes its line from `ROGUE52.OPT`, and restores the default | COLOR.TXT |
 | wide | Wide mode: 96x31 display with a 4x4 room grid, and its own ranking | off |
+| slime | Replace the S-slot snake with the PC Rogue (Epyx) slime. Changing it asks whether to restart at once; answering No applies it from the next game (the current game keeps its monsters). Rankings are kept separately for normal / wide / slime / wide+slime, judged by the mode at the start of the game (the mode is recorded in the save, so a restored game returns to its saved division) | off |
 
-Leaving the options screen reloads the message and colour definitions every time, whether or not the file names changed, so you can edit a definition file in place, step into the options screen and back out, and see the result immediately. If a definition file cannot be opened, the definitions currently in force are kept and an error is shown on the options screen. Changing `wide` asks whether to restart at once in the new mode; answering No applies it from the next game instead. Mono applies the moment it is toggled.
+Leaving the options screen reloads the message and colour definitions every time, whether or not the file names changed, so you can edit a definition file in place, step into the options screen and back out, and see the result immediately. If a definition file cannot be opened, the definitions currently in force are kept and an error is shown on the options screen. Changing `wide` or `slime` asks whether to restart at once in the new mode; answering No keeps the current game in its old mode and applies the change from the next game instead. Mono applies the moment it is toggled.
 
 ## Definition files
 
 ### Message definitions (MESG_E.TXT / MESG_J.TXT)
 
-881 messages are defined outside the program, numbered up to 951 with unused numbers left as gaps. The format is a section heading followed by numbered definitions:
+888 messages are defined outside the program, numbered up to 959 with unused numbers left as gaps. The format is a section heading followed by numbered definitions:
 
 ```
 [section]
@@ -494,11 +495,11 @@ passage = 13
 ## Saving and restoring
 
 - `S` asks `save game? `; answer `y` to save. The game is written to the file named by the `file` option (`rogue.sav` by default) and the program exits. Cancelling with `n` or ESC, or a failed save, returns you to the game. At the next startup, if a save file exists, you are asked `Restore your last game? `. Answering `y` resumes where you left off, item letters and all. A restored save is deleted: **saves are single-use**, so dying after a restore cannot return you to the save. Declining the offer keeps the save file, and you will be asked again next time.
-- If the save file is damaged, `Sorry, the saved game is damaged.` is shown and a new game starts; the damaged file is kept. A game saved in one mode (normal or wide) restores in that mode, whatever the `wide` option currently says.
+- If the save file is damaged, `Sorry, the saved game is damaged.` is shown and a new game starts; the damaged file is kept. A game restores in the mode it was saved in (normal / wide / slime / wide+slime), whatever the `wide` and `slime` options currently say, and its score goes to that mode's ranking.
 
 ## Death, victory, quitting, and the ranking
 
-- However a game ends, the result is entered in the ranking, which persists in `ROGUE52.SCR` for normal mode and `ROGUE52W.SCR` for wide mode. The two rankings are separate. Multiple entries under the same name are allowed, and your new entry is marked with `>` at the head of its line.
+- However a game ends, the result is entered in the ranking, which persists in a separate file per mode combination (`ROGUE52.SCR` normal, `ROGUE52W.SCR` wide, `ROGUE52S.SCR` slime, `ROGUE5WS.SCR` wide+slime; judged by the mode at the start of the game; the mode is recorded in the save, so restoring after changing the options still records into the saved division). Multiple entries under the same name are allowed, and your new entry is marked with `>` at the head of its line.
 - An entry reads like `1  630  rogue: killed on level 1 by a hobgoblin.` - rank, score, name, outcome, and the level reached. The cause of death is phrased by kind: the monster that killed you, the projectile that struck you, starvation, or other causes.
 - `Q` asks `really quit?`; answering `y` ends the game with your gold as the score, recorded as having quit.
 - On death, a tombstone is shown - `REST IN PEACE`, your name, your gold (as in `630 Au`), and what killed you - and the score is your gold minus ten percent.

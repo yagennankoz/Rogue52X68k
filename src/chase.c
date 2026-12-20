@@ -21,18 +21,58 @@ coord ch_ret;				/* Where chasing takes you */
 runners()
 {
     register THING *tp;
+    register int dist;
 
     for (tp = mlist; tp != NULL; tp = next(tp))
     {
 	if (!on(*tp, ISHELD) && on(*tp, ISRUN))
 	{
-	    if (!on(*tp, ISSLOW) || tp->t_turn)
+	    dist = DISTANCE(tp->t_pos.y, tp->t_pos.x, hero.y, hero.x);
+	    /* A slime is sluggish (every other turn) unless it
+	     * is next to the hero, when it acts every turn. */
+	    if ((!on(*tp, ISSLOW)
+		 && !(on(*tp, ISSLIME) && dist > 2)) || tp->t_turn)
 		do_chase(tp);
 	    if (on(*tp, ISHASTE))
 		do_chase(tp);
 	    tp->t_turn ^= TRUE;
 	}
     }
+}
+
+/*
+ * dest_ok:
+ *	TRUE if a monster's destination still points at a live
+ *	coordinate: the hero, a room's gold spot, or an object
+ *	still lying on the level.  find_dest() hands out
+ *	&obj->o_pos, but nothing clears t_dest when that object
+ *	leaves the level list -- the hero picks the gold up and
+ *	pick_up() discards it, a potion is drunk, and so on --
+ *	so the pointer dangles into freed memory and roomin()
+ *	reads whatever coordinate the reused chunk now holds
+ *	(the "in some bizarre place (-1, -1)" report after a
+ *	leprechaun's dropped gold was picked up).  Only the
+ *	pointer itself is compared here, never dereferenced.
+ */
+static int
+dest_ok(dest)
+register coord *dest;
+{
+    register THING *obj;
+    register int i;
+
+    if (dest == &hero)
+	return TRUE;
+    for (i = 0; i < nrooms; i++)
+	if (dest == &rooms[i].r_gold)
+	    return TRUE;
+    for (i = 0; i < MAXPASS; i++)
+	if (dest == &passages[i].r_gold)
+	    return TRUE;
+    for (obj = lvl_obj; obj != NULL; obj = next(obj))
+	if (dest == &obj->o_pos)
+	    return TRUE;
+    return FALSE;
 }
 
 /*
@@ -52,12 +92,22 @@ register THING *th;
     coord this;				/* Temporary destination for chaser */
 
     rer = th->t_room;		/* Find room of chaser */
-    if (on(*th, ISGREED) && rer->r_goldval == 0)
+    if (th->t_dest == NULL || !dest_ok(th->t_dest) ||
+	th->t_dest->x < 0 || th->t_dest->x >= COLS ||
+	th->t_dest->y < 0 || th->t_dest->y >= LINES)
+	/* No destination, a destination object that has left
+	 * the level (see dest_ok), or a stale gold spot outside
+	 * the level: chase the hero rather than dereference a
+	 * dangling or out-of-bounds coordinate in roomin(). */
+	th->t_dest = &hero;
+    if (on(*th, ISGREED) && rer != NULL && rer->r_goldval == 0)
 	th->t_dest = &hero;	/* If gold has been taken, run after hero */
     if (th->t_dest == &hero)	/* Find room of chasee */
 	ree = proom;
     else
 	ree = roomin(th->t_dest);
+    if (rer == NULL)
+	rer = ree;		/* room unknown: head for the goal */
     /*
      * We don't count doors as inside rooms for this routine
      */
@@ -129,7 +179,8 @@ over:
 		    detach(lvl_obj, obj);
 		    attach(th->t_pack, obj);
 		    chat(obj->o_pos.y, obj->o_pos.x) =
-			(th->t_room->r_flags & ISGONE) ? PASSAGE : FLOOR;
+			(th->t_room != NULL &&
+			 (th->t_room->r_flags & ISGONE)) ? PASSAGE : FLOOR;
 		    th->t_dest = find_dest(th);
 		    break;
 		}
@@ -143,7 +194,8 @@ over:
     if (!ce(ch_ret, th->t_pos))
     {
 	sch = mvinch(ch_ret.y, ch_ret.x);
-	if (sch == FLOOR && (th->t_room->r_flags & ISDARK)
+	if (sch == FLOOR && th->t_room != NULL &&
+	    (th->t_room->r_flags & ISDARK)
 	    && DISTANCE(th->t_pos.y, th->t_pos.x, hero.y, hero.x)
 	    && !on(player, ISBLIND))
 		th->t_oldch = ' ';
@@ -187,7 +239,7 @@ register THING *mp;
 	return FALSE;
     if (DISTANCE(mp->t_pos.y, mp->t_pos.x, hero.y, hero.x) < LAMPDIST)
 	return TRUE;
-    if (mp->t_room != proom)
+    if (mp->t_room == NULL || mp->t_room != proom)
 	return FALSE;
     return (!(mp->t_room->r_flags & ISDARK));
 }
@@ -332,6 +384,9 @@ register coord *cp;
     register struct room *rp;
     register char *fp;
 
+    if (cp->x < 0 || cp->x >= COLS || cp->y < 0 || cp->y >= LINES)
+	return NULL;	/* outside the level: flat() would
+			 * read before the flags plane */
     for (rp = rooms; rp < &rooms[nrooms]; rp++)
 	if (cp->x < rp->r_pos.x + rp->r_max.x && rp->r_pos.x <= cp->x
 	 && cp->y < rp->r_pos.y + rp->r_max.y && rp->r_pos.y <= cp->y)
@@ -375,7 +430,8 @@ register int y, x;
      */
     tp.y = y;
     tp.x = x;
-    return ((rer = roomin(&tp)) == proom && !(rer->r_flags & ISDARK));
+    rer = roomin(&tp);
+    return (rer != NULL && rer == proom && !(rer->r_flags & ISDARK));
 }
 
 /*
@@ -390,8 +446,8 @@ register THING *tp;
     register int prob;
     register struct room *rp;
 
-    if ((prob = monsters[tp->t_type - 'A'].m_carry) <= 0 || tp->t_room == proom
-	|| see_monst(tp))
+    if ((prob = monsters[tp->t_type - 'A'].m_carry) <= 0 ||
+	tp->t_room == NULL || tp->t_room == proom || see_monst(tp))
 	    return &hero;
     rp = tp->t_room;
     for (obj = lvl_obj; obj != NULL; obj = next(obj))

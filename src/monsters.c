@@ -76,12 +76,30 @@ register coord *cp;
     moat(cp->y, cp->x) = tp;
     mp = &monsters[tp->t_type-'A'];
     tp->t_stats.s_lvl = mp->m_stats.s_lvl + lev_add;
-    tp->t_stats.s_maxhp = tp->t_stats.s_hpt = roll(tp->t_stats.s_lvl, 8);
     tp->t_stats.s_arm = mp->m_stats.s_arm - lev_add;
+    if (type == 'S' && slime_mode)
+    {
+	/* PC Rogue slime in the snake's place: 2 hit dice,
+	 * armor class 8 (8 on this game's scale), 1d3 damage,
+	 * base experience 1.  Creation follows the current
+	 * game's mode (fixed at game start / recorded in the
+	 * save), not the option, so toggling the option
+	 * mid-game or restoring under a different option
+	 * never mixes snakes and slimes in one game.  The
+	 * instance is still marked ISSLIME so its identity
+	 * survives save/restore on its own. */
+	tp->t_stats.s_lvl = 2 + lev_add;
+	tp->t_stats.s_arm = 8 - lev_add;
+    }
+    tp->t_stats.s_maxhp = tp->t_stats.s_hpt = roll(tp->t_stats.s_lvl, 8);
     tp->t_stats.s_dmg = mp->m_stats.s_dmg;
     tp->t_stats.s_str = mp->m_stats.s_str;
-    tp->t_stats.s_exp = mp->m_stats.s_exp + lev_add * 10 + exp_add(tp);
+    tp->t_stats.s_exp = ((type == 'S' && slime_mode) ? 1
+			 : mp->m_stats.s_exp)
+	+ lev_add * 10 + exp_add(tp);
     tp->t_flags = mp->m_flags;
+    if (type == 'S' && slime_mode)
+	tp->t_flags |= ISSLIME;
     tp->t_turn = TRUE;
     tp->t_pack = NULL;
     if (ISWEARING(R_AGGR))
@@ -122,6 +140,124 @@ register THING *tp;
 }
 
 /*
+ * monst_name / monst_name_ch:
+ *	The display name of a monster.  An S-slot monster marked
+ *	ISSLIME is a slime; otherwise it is a snake.  The letter
+ *	form (identify, genocide, tombstone) follows the mode.
+ */
+char *
+monst_name(tp)
+register THING *tp;
+{
+    if (tp->t_type == 'S' && on(*tp, ISSLIME))
+	return MESG(952);
+    return monsters[tp->t_type-'A'].m_name;
+}
+
+char *
+monst_name_ch(ch)
+register char ch;
+{
+    if (ch == 'S' && slime_mode)
+	return MESG(952);
+    return monsters[ch-'A'].m_name;
+}
+
+/*
+ * slime_split:
+ *	A slime divides: a new slime appears on a free cell next
+ *	to it (chosen at random among the candidates), at full
+ *	hit points for a new slime; the parent is unchanged.
+ *	If the parent is boxed in, an adjacent slime that has not
+ *	tried yet in this division is asked to divide instead,
+ *	so a crowd of slimes can still grow at its edge.
+ *	Behaviour follows PC Rogue; this implementation is
+ *	original to this port.
+ */
+static THING *split_tried[64];
+static int split_ntried;
+
+static int
+slime_try(parent)
+register THING *parent;
+{
+    register int y, x, i, count;
+    coord cand[8];
+    register THING *tp;
+
+    for (i = 0; i < split_ntried; i++)
+	if (split_tried[i] == parent)
+	    return FALSE;
+    if (split_ntried < 64)
+	split_tried[split_ntried++] = parent;
+    count = 0;
+    for (y = parent->t_pos.y - 1; y <= parent->t_pos.y + 1; y++)
+	for (x = parent->t_pos.x - 1; x <= parent->t_pos.x + 1; x++)
+	{
+	    if (y == parent->t_pos.y && x == parent->t_pos.x)
+		continue;
+	    if (y < 1 || y >= LINES - 1 || x < 0 || x >= COLS)
+		continue;
+	    if (y == hero.y && x == hero.x)
+		continue;
+	    if (moat(y, x) != NULL)
+		continue;
+	    if (!step_ok(winat(y, x)))
+		continue;
+	    if (chat(y, x) == S_SCARE)
+		continue;
+	    cand[count].y = y;
+	    cand[count].x = x;
+	    count++;
+	}
+    if (count > 0)
+    {
+	register coord *cp = &cand[rnd(count)];
+
+	tp = new_item();
+	{
+	    /* The child is a slime even if the parent came
+	     * from a save whose recorded mode is not slime. */
+	    register int save_mode = slime_mode;
+	    slime_mode = 1;
+	    new_monster(tp, 'S', cp);
+	    slime_mode = save_mode;
+	}
+	tp->t_flags |= (ISSLIME | ISRUN | ISMEAN);
+	/* new_monster() leaves t_dest NULL (a fresh monster is
+	 * not running yet and wake_monster()/runto() set the
+	 * destination later); a split child runs at once, so
+	 * it needs a destination now or do_chase() dereferences
+	 * NULL through roomin(). */
+	tp->t_dest = &hero;
+	tp->t_oldch = mvinch(cp->y, cp->x);
+	if (cansee(cp->y, cp->x))
+	    mvaddch(cp->y, cp->x, 'S');
+	return TRUE;
+    }
+    /* Boxed in: pass the division to a neighbouring slime. */
+    for (y = parent->t_pos.y - 1; y <= parent->t_pos.y + 1; y++)
+	for (x = parent->t_pos.x - 1; x <= parent->t_pos.x + 1; x++)
+	{
+	    if (y < 1 || y >= LINES - 1 || x < 0 || x >= COLS)
+		continue;
+	    tp = moat(y, x);
+	    if (tp != NULL && tp->t_type == 'S' && on(*tp, ISSLIME)
+		&& slime_try(tp))
+		return TRUE;
+	}
+    return FALSE;
+}
+
+slime_split(parent)
+register THING *parent;
+{
+    split_ntried = 0;
+    if (slime_try(parent))
+	msg(MESG(953));
+}
+
+/*
  * wanderer:
  *	Create a new wandering monster and aim it at the player
  */
@@ -144,7 +280,7 @@ wanderer()
     runto(&tp->t_pos, &hero);
 #ifdef WIZARD
     if (wizard)
-	msg(MESG(647), monsters[tp->t_type-'A'].m_name);
+	msg(MESG(647), monst_name(tp));
 #endif
 }
 
@@ -201,7 +337,7 @@ int y, x;
     if (on(*tp, ISGREED) && !on(*tp, ISRUN))
     {
 	tp->t_flags |= ISRUN;
-	if (proom->r_goldval)
+	if (proom != NULL && proom->r_goldval)
 	    tp->t_dest = &proom->r_gold;
 	else
 	    tp->t_dest = &hero;
@@ -250,7 +386,7 @@ genocide()
 	}
     if (!terse)
 	addmsg(MESG(654));
-    msg(MESG(655), monsters[c - 'A'].m_name);
+    msg(MESG(655), monst_name_ch(c));
 }
 
 /*

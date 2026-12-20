@@ -73,18 +73,25 @@ void x68k_game_over(void)
 
 /*
  * x68k_apply_mode:
- *	Set the current game's mode and geometry: normal is
- *	80x24 with a 3x3 room grid, wide is 96x31 with a 4x4
- *	grid.  Called at every new-game boundary with the
- *	persisted wide option, and by the save restore with
- *	the mode recorded in the save.  The option value and
- *	the current mode are separate so that answering No to
- *	the restart question keeps the current game in its old
- *	mode while the option already holds the new one.
+ *	Set the current game's mode and geometry.  The mode
+ *	number matches the ranking division: bit 0 is wide
+ *	(96x31 with a 4x4 grid instead of 80x24 with 3x3) and
+ *	bit 1 is slime.  Called at every new-game boundary
+ *	with the persisted wide/slime options, and by the save
+ *	restore with the mode recorded in the save, so a
+ *	restored game keeps the ranking division it started
+ *	in even if the options have changed since.  The
+ *	option values and the current mode are separate so
+ *	that answering No to the restart question keeps the
+ *	current game in its old mode while the option already
+ *	holds the new one.  (The slime option itself still
+ *	governs newly created monsters; only the ranking
+ *	division is fixed at game start.)
  */
-void x68k_apply_mode(int w)
+void x68k_apply_mode(int mode)
 {
-    wide_mode = w ? 1 : 0;
+    wide_mode = (mode & 1) ? 1 : 0;
+    slime_mode = (mode & 2) ? 1 : 0;
     grid_n = wide_mode ? 4 : 3;
     nrooms = grid_n * grid_n;
     plat_set_geometry(wide_mode);
@@ -94,7 +101,7 @@ void x68k_apply_mode(int w)
  * reset_state:
  *	Return all per-game state to its initial values so a new game
  *	can start in the same process.  Options (terse/jump/step/
- *	askme/passgo/flush), fruit, file_name and whoami survive; they
+ *	askme/passgo/slime), fruit, file_name and whoami survive; they
  *	are owned by the option file (ROGUE52.OPT).
  */
 static void reset_state(void)
@@ -224,13 +231,15 @@ char **argv;
      * the defaults if missing), then the definition files the
      * options name.  A definition file that cannot be opened
      * leaves the built-in defaults in place (silent
-     * fallback).  The fruit default comes from the
-     * built-in messages, so it is set before mesg_load(); an
-     * option-file fruit value overrides it. */
+     * fallback).  The fruit name starts as the built-in
+     * default; an option-file fruit value overrides it, and
+     * if the option file does not set one, the definition
+     * file's value (MESG(2) after mesg_load) becomes the
+     * default instead. */
     mesg_init();
     color_init();
     strcpy(fruit, MESG(2));
-    strcpy(file_name, "rogue.sav");
+    strcpy(file_name, OPTFILE_DEFAULT_SAVE);
     strcpy(mesg_file_name, MESG_DEFAULT_FILE);
     strcpy(color_file_name, COLOR_DEFAULT_FILE);
     home[0] = '\0';
@@ -248,16 +257,19 @@ char **argv;
     mvaddstr(0, 0, MESG(890));
     refresh();
     optfile_load();
-    /* geometry follows the persisted wide option;
-     * redraw the loading title in the new geometry.  A
-     * restored save may still switch the mode to its own
-     * (see save.c); declining it keeps the option mode. */
-    x68k_apply_mode(wide);
+    /* geometry follows the persisted wide option (and
+     * the ranking division the slime option); redraw the
+     * loading title in the new geometry.  A restored save
+     * may still switch the mode to its own (see save.c);
+     * declining it keeps the option mode. */
+    x68k_apply_mode((wide ? 1 : 0) | (slime_opt ? 2 : 0));
     clear();
     plat_wset_cat(stdscr, PLAT_CAT_PROMPT);
     mvaddstr(0, 0, MESG(890));
     refresh();
     mesg_load(mesg_file_name);
+    if (!optfile_fruit_explicit())
+	strcpy(fruit, MESG(2));
     color_load(color_file_name);
     plat_set_monochrome(mono);
     snapshot_probs();
@@ -266,13 +278,13 @@ char **argv;
     {
 	int restored = FALSE;
 
-	/* every new game takes the persisted wide
-	 * option (this is where a No answer at the options
+	/* every new game takes the persisted wide/slime
+	 * options (this is where a No answer at the options
 	 * screen takes effect, and where a restored game in
-	 * the other mode hands back to the option).  The
+	 * the other mode hands back to the options).  The
 	 * first iteration may still be overridden by a
 	 * restored save's recorded mode. */
-	x68k_apply_mode(wide);
+	x68k_apply_mode((wide ? 1 : 0) | (slime_opt ? 2 : 0));
 	reset_state();
 	if (first && have_arg_seed)
 	    noscore = TRUE;	/* fixed seed, no record */
@@ -282,6 +294,10 @@ char **argv;
 	 * kept, and a new game starts either way. */
 	if (first && x68k_save_offer() == 1)
 	    restored = TRUE;
+	if (restored && whoami[0] == '\0')
+	    /* no stored name and no prompt on this path:
+	     * use the definition's default for this game */
+	    strcpy(whoami, MESG(5));
 
 	if (!restored)
 	{
@@ -297,13 +313,20 @@ char **argv;
 	    char old_name[MAXSTR];
 	    strcpy(old_name, whoami);
 	    get_str(whoami, stdscr);
-	    if (whoami[0] == '\0')
+	    if (whoami[0] == '\0') {
+		/* nothing typed and no stored default: play
+		 * under the definition's default name, but
+		 * leave the option unset so the prompt asks
+		 * again next time */
 		strcpy(whoami, MESG(5));
-	    /* the name is a persistent option: typing a different
-	     * one at the prompt writes it back (failure is silent
-	     * here; the game continues) */
-	    if (strcmp(old_name, whoami) != 0)
+	    } else if (strcmp(old_name, whoami) != 0) {
+		/* the name is a persistent option: typing a
+		 * different one at the prompt makes it
+		 * explicit and writes it back (failure is
+		 * silent here; the game continues) */
+		optfile_name_mark_explicit();
 		optfile_save();
+	    }
 	}
 
 	if (first && have_arg_seed)

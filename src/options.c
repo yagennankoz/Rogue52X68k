@@ -32,12 +32,13 @@ struct optstruct {
 typedef struct optstruct	OPTION;
 
 int	put_bool(), get_bool(), put_str(), get_str(), get_mono();
+static int edit_str();
 
 OPTION	optlist[] = {
     {"terse",	 MESG(70),
 		 (int *) &terse,	put_bool,	get_bool	},
-    {"flush",	 MESG(71),
-		(int *) &fight_flush,	put_bool,	get_bool	},
+    {"slime",	 MESG(954),
+		(int *) &slime_opt,	put_bool,	get_bool	},
     {"jump",	 MESG(72),
 		(int *) &jump,		put_bool,	get_bool	},
     {"step",	MESG(73),
@@ -69,9 +70,10 @@ OPTION	optlist[] = {
  * A selectable-list screen covering thirteen
  * items (a-m): each row is
  * lettered, a letter toggles a boolean in place or opens a
- * string edit on the message line (msg(prompt) + get_str on
- * stdscr, empty input leaves the value, ESC mid-edit keeps
- * what was typed), and SPACE or ESC leaves.  Values are
+ * string edit on the message line (msg(prompt) + edit_str on
+ * stdscr: the current value is shown for editing, BS erases,
+ * RETURN confirms, ESC cancels), and SPACE or ESC leaves.
+ * Values are
  * yes/no.  Only lowercase letters are accepted; anything
  * else just redraws.  Persistence covers all
  * thirteen items.  Mono applies at
@@ -127,6 +129,33 @@ int full;
     wrefresh(hw);
 }
 
+/*
+ * settle_file_opt:
+ *	Apply the options-screen result for a file-name
+ *	option: a blank value unsets it (default name back,
+ *	line dropped on save), a changed value makes it
+ *	explicit.
+ */
+static void
+settle_file_opt(val, snapval, defname, set_explicit)
+char *val;
+char *snapval;
+const char *defname;
+void (*set_explicit)();
+{
+    register char *fp;
+    int blank = TRUE;
+
+    for (fp = val; *fp; fp++)
+	if (*fp != ' ' && *fp != '\t')
+	    blank = FALSE;
+    if (blank) {
+	set_explicit(0);
+	strcpy(val, defname);
+    } else if (strcmp(val, snapval) != 0)
+	set_explicit(1);
+}
+
 option()
 {
     register OPTION *op;
@@ -134,6 +163,7 @@ option()
     struct opt_snapshot snap;
     char errors[3][MAXSTR + 32];
     int nerrors = 0;
+    int name_is_default = FALSE;
 
     opt_snapshot_take(&snap);
     opt_draw_list(errors, 0, TRUE);
@@ -149,7 +179,7 @@ option()
 	{
 	    mpos = 0;
 	    msg(op->o_prompt);
-	    get_str((char *) op->o_opt, stdscr);
+	    edit_str((char *) op->o_opt, stdscr, TRUE);
 	    mpos = 0;	/* the answered prompt must not gate
 			 * the next message */
 	}
@@ -173,20 +203,84 @@ option()
      * was changed, the option value is also put back.  Then
      * write the options back if anything changed; a write
      * failure is shown the same way and the game continues.
+     *
+     * String options: editing one here makes it explicit
+     * (persisted, and a definition switch never overwrites
+     * it); while the fruit is not explicit, a successful
+     * definition reload moves its default to the new
+     * definition's MESG(2).  Clearing one (erasing the
+     * whole value, or blanks only) unsets it: the value
+     * returns to its default (MESG(2) for the fruit,
+     * MESG(5) for the player name, so the current game
+     * never runs under an empty name, and the default file
+     * names for file / mesg / color) and saving removes
+     * its line from the option file.  An unset player name
+     * that still holds the definition default follows a
+     * definition switch, like the fruit.
      */
+    {
+	register char *fp;
+	int blank = TRUE;
+
+	for (fp = fruit; *fp; fp++)
+	    if (*fp != ' ' && *fp != '\t')
+		blank = FALSE;
+	if (blank) {
+	    optfile_fruit_clear_explicit();
+	    /* default of the definition now in force; a
+	     * successful reload below replaces it with the
+	     * new definition's default */
+	    strcpy(fruit, MESG(2));
+	} else if (strcmp(fruit, snap.fruit) != 0)
+	    optfile_fruit_mark_explicit();
+    }
+    {
+	register char *fp;
+	int blank = TRUE;
+
+	for (fp = whoami; *fp; fp++)
+	    if (*fp != ' ' && *fp != '\t')
+		blank = FALSE;
+	if (blank) {
+	    optfile_name_clear_explicit();
+	    strcpy(whoami, MESG(5));
+	} else if (strcmp(whoami, snap.name) != 0)
+	    optfile_name_mark_explicit();
+    }
+    settle_file_opt(file_name, snap.file, OPTFILE_DEFAULT_SAVE,
+		    optfile_file_set_explicit);
+    settle_file_opt(mesg_file_name, snap.mesg, MESG_DEFAULT_FILE,
+		    optfile_mesg_set_explicit);
+    settle_file_opt(color_file_name, snap.color, COLOR_DEFAULT_FILE,
+		    optfile_color_set_explicit);
+    name_is_default = !optfile_name_explicit()
+	&& strcmp(whoami, MESG(5)) == 0;
     if (mesg_load(mesg_file_name) < 0)
     {
 	sprintf(errors[nerrors++], MESG(878), mesg_file_name);
-	if (strcmp(mesg_file_name, snap.mesg) != 0)
+	if (strcmp(mesg_file_name, snap.mesg) != 0) {
+	    /* put back the previous name and its explicit
+	     * state together, so the value and the option
+	     * file stay in step */
 	    strcpy(mesg_file_name, snap.mesg);
+	    optfile_mesg_set_explicit(snap.mesg_explicit);
+	}
     }
     else
+    {
 	x68k_status_reset();	/* status line in new language */
+	if (!optfile_fruit_explicit())
+	    strcpy(fruit, MESG(2));
+	if (name_is_default)
+	    strcpy(whoami, MESG(5));
+    }
     if (color_load(color_file_name) < 0)
     {
 	sprintf(errors[nerrors++], MESG(878), color_file_name);
-	if (strcmp(color_file_name, snap.color) != 0)
+	if (strcmp(color_file_name, snap.color) != 0) {
 	    strcpy(color_file_name, snap.color);
+	    optfile_color_set_explicit(snap.color_explicit);
+	}
     }
     if (opt_snapshot_changed(&snap) && optfile_save() < 0)
 	sprintf(errors[nerrors++], MESG(879), OPTFILE_NAME);
@@ -198,16 +292,20 @@ option()
 	wrefresh(hw);
 	wait_for(' ');
     }
-    /* wide changed away from the current game's
-     * mode.  The option is already persisted above; ask
-     * whether to restart at once.  Yes
-     * abandons the current game unscored and starts a new
-     * game in the new mode (through the name prompt, name
-     * default kept).  No keeps playing in the old mode;
-     * the new mode applies from the next game (main loop
-     * applies the option at every new-game boundary).
-     * Toggling back to the current mode asks nothing. */
-    if ((wide != 0) != (wide_mode != 0))
+    /* wide or slime changed away from the current game's
+     * mode.  The options are already persisted above; ask
+     * whether to restart at once (one question even if
+     * both changed).  Yes abandons the current game
+     * unscored and starts a new game in the new mode
+     * (through the name prompt, name default kept).  No
+     * (or ESC) keeps playing in the old mode; the new
+     * mode applies from the next game (main loop applies
+     * the options at every new-game boundary, and monster
+     * creation follows the current game's slime_mode, not
+     * the option, so nothing changes mid-game).  Toggling
+     * back to the current mode asks nothing. */
+    if ((wide != 0) != (wide_mode != 0) ||
+	(slime_opt != 0) != (slime_mode != 0))
     {
 	int key;
 	opt_draw_list(errors, 0, FALSE);
@@ -323,84 +421,286 @@ WINDOW *win;
 }
 
 /*
- * get_str:
- *	Set a string option
+ * Line editing for string input, shared by get_str() (name
+ * prompt, naming prompts, wizard number input: starts empty,
+ * the prompt already shows any default) and edit_str()
+ * (options screen: starts from the current value).
+ *
+ * Keys: printable ASCII and space insert at the cursor;
+ * cursor left/right move by one character (a Shift_JIS pair
+ * counts as one); BS erases left of the cursor; DEL (and
+ * Ctrl-D) erases at the cursor; HOME/Ctrl-A and CLR/Ctrl-E
+ * go to the start/end; Ctrl-U clears the whole line;
+ * RETURN confirms;
+ * ESC (or Ctrl-G) cancels.  A vertical caret bar is
+ * overlaid on the boundary between the characters at the
+ * insertion point (plat_caret_show), so the cursor
+ * position is visible even in mid-string and the string
+ * itself does not shift.  Typed input is printable ASCII
+ * and space, as before; a prefilled Shift_JIS value survives
+ * partial edits because the buffer is copied verbatim.
  */
 #define MAXINP	50	/* max string to read from terminal or environment */
 
+static int
+sjis_lead(c)
+register int c;
+{
+    return (c >= 0x81 && c <= 0x9f) || (c >= 0xe0 && c <= 0xfc);
+}
+
+/* byte length of the character at buf[i] (i < len) */
+static int
+char_len(buf, i, len)
+register char *buf;
+register int i, len;
+{
+    if (sjis_lead((unsigned char) buf[i]) && i + 1 < len)
+	return 2;
+    return 1;
+}
+
+/* display columns of buf[0..n) (Shift_JIS pair = 2) */
+static int
+disp_width(buf, n)
+register char *buf;
+register int n;
+{
+    register int i = 0, w = 0;
+
+    while (i < n)
+    {
+	register int cl = char_len(buf, i, n);
+
+	w += cl;
+	i += cl;
+    }
+    return w;
+}
+
+/*
+ * edit_line:
+ *	Edit buf (initial content, cursor at the end) at the
+ *	window cursor position.  Returns NORM on RETURN, QUIT
+ *	on ESC/Ctrl-G, MINUS on a leading '-' when minus_ok.
+ *	buf holds the edited text either way; the caller
+ *	decides whether to keep it.  *killedp (if non-NULL)
+ *	is set when Ctrl-U was used.
+ */
+static int
+edit_line(buf, win, minus_ok, killedp)
+register char *buf;
+WINDOW *win;
+int minus_ok, *killedp;
+{
+    register int c, oy, ox;
+    register int len, cur;
+
+    getyx(win, oy, ox);
+    len = strlen(buf);
+    if (len > MAXINP)
+    {
+	len = MAXINP;
+	buf[len] = '\0';
+	/* do not leave half of a Shift_JIS pair at the cut */
+	if (len > 0 && disp_width(buf, len) > len)
+	    buf[--len] = '\0';
+    }
+    cur = len;
+    if (killedp != NULL)
+	*killedp = FALSE;
+    x68k_text_input(TRUE);
+    for (;;)
+    {
+	{
+	    register int cx = ox + disp_width(buf, cur);
+
+	    wmove(win, oy, ox);
+	    waddstr(win, buf);
+	    wclrtoeol(win);
+	    wmove(win, oy, cx);
+	    wrefresh(win);
+	    /* caret bar on the character boundary at the
+	     * insertion point; the string does not shift */
+	    plat_caret_show(win, oy, cx);
+	}
+	c = readchar();
+	plat_caret_hide();
+	if (c == '\n' || c == '\r')
+	{
+	    x68k_text_input(FALSE);
+	    return NORM;
+	}
+	if (c == '\033' || c == '\007')
+	{
+	    x68k_text_input(FALSE);
+	    return QUIT;
+	}
+	if (c == -1)
+	    continue;
+	if (c == X68K_KEY_LEFT)
+	{
+	    if (cur > 0)
+	    {
+		register int i = 0, last = 0;
+
+		while (i < cur)
+		{
+		    last = i;
+		    i += char_len(buf, i, len);
+		}
+		cur = last;
+	    }
+	    continue;
+	}
+	if (c == X68K_KEY_RIGHT)
+	{
+	    if (cur < len)
+		cur += char_len(buf, cur, len);
+	    continue;
+	}
+	if (c == CTRL('A') || c == X68K_KEY_HOME)
+	{
+	    cur = 0;
+	    continue;
+	}
+	if (c == CTRL('E') || c == X68K_KEY_END)
+	{
+	    cur = len;
+	    continue;
+	}
+	if (c == '\b')		/* erase left of the cursor */
+	{
+	    if (cur > 0)
+	    {
+		register int i = 0, last = 0, cl;
+
+		while (i < cur)
+		{
+		    last = i;
+		    i += char_len(buf, i, len);
+		}
+		cl = cur - last;
+		memmove(buf + last, buf + cur, len - cur + 1);
+		len -= cl;
+		cur = last;
+	    }
+	    continue;
+	}
+	if (c == X68K_KEY_DEL || c == CTRL('D') || c == 0x7f)
+	{			/* erase at the cursor */
+	    if (cur < len)
+	    {
+		register int cl = char_len(buf, cur, len);
+
+		memmove(buf + cur, buf + cur + cl, len - cur - cl + 1);
+		len -= cl;
+	    }
+	    continue;
+	}
+	if (c == CTRL('U'))	/* kill the whole line */
+	{
+	    len = cur = 0;
+	    buf[0] = '\0';
+	    if (killedp != NULL)
+		*killedp = TRUE;
+	    continue;
+	}
+	if (len == 0 && c == '-' && minus_ok)
+	{
+	    x68k_text_input(FALSE);
+	    return MINUS;
+	}
+	if (len == 0 && c == '~')
+	{
+	    register int hl = strlen(home);
+
+	    if (hl > MAXINP)
+		hl = MAXINP;
+	    memcpy(buf, home, hl);
+	    buf[hl] = '\0';
+	    len = cur = hl;
+	    continue;
+	}
+	if (len >= MAXINP || !(isprint(c) || c == ' '))
+	    addch(CTRL('G'));
+	else
+	{
+	    memmove(buf + cur + 1, buf + cur, len - cur + 1);
+	    buf[cur++] = c;
+	    len++;
+	}
+    }
+}
+
+/*
+ * get_str:
+ *	Read a string (name prompt, naming prompts).  Starts
+ *	empty: the prompt shows any default, and confirming
+ *	an empty line keeps the old value, as before.  The
+ *	typed text can be edited with the cursor keys.
+ */
 get_str(opt, win)
 register char *opt;
 WINDOW *win;
 {
-    register char *sp;
-    register int c, oy, ox;
+    register int oy, ox, retval;
+    int killed;
     char buf[MAXSTR];
 
     getyx(win, oy, ox);
     wrefresh(win);
-    x68k_text_input(TRUE);
-    /*
-     * loop reading in the string, and put it in a temporary buffer
-     */
-    for (sp = buf; (c = readchar()) != '\n' && c != '\r' && c != '\033';
-	wclrtoeol(win), wrefresh(win))
-    {
-	if (c == -1)
-	    continue;
-	else if (c == '\b' || c == 0x7f)	/* process erase character */
-	{
-	    if (sp > buf)
-	    {
-		register int i;
-
-		sp--;
-		for (i = strlen(unctrl(*sp)); i; i--)
-		    waddch(win, '\b');
-	    }
-	    continue;
-	}
-	else if (c == CTRL('U'))	/* process kill character */
-	{
-	    sp = buf;
-	    wmove(win, oy, ox);
-	    continue;
-	}
-	else if (sp == buf)
-	{
-	    if (c == '-' && win != stdscr)
-		break;
-	    else if (c == '~')
-	    {
-		strcpy(buf, home);
-		waddstr(win, home);
-		sp += strlen(home);
-		continue;
-	    }
-	}
-	if (sp >= &buf[MAXINP] || !(isprint(c) || c == ' '))
-	    addch(CTRL('G'));
-	else
-	{
-	    *sp++ = c;
-	    waddstr(win, unctrl(c));
-	}
-    }
-    *sp = '\0';
-    x68k_text_input(FALSE);
-    if (sp > buf)	/* only change option if something has been typed */
+    buf[0] = '\0';
+    retval = edit_line(buf, win, win != stdscr, &killed);
+    if (buf[0] != '\0')	/* only change if something was typed */
 	strucpy(opt, buf, strlen(buf));
+    else if (killed && opt == fruit && retval == NORM)
+	opt[0] = '\0';	/* Ctrl-U then RETURN clears the fruit
+			 * name; option() turns that into unset
+			 * (kept for safety: the options screen
+			 * itself uses edit_str()) */
     wmove(win, oy, ox);
     waddstr(win, opt);
+    wclrtoeol(win);
     waddch(win, '\n');
     wrefresh(win);
     if (win == stdscr)
-	mpos += sp - buf;
-    if (c == '-')
-	return MINUS;
-    else if (c == '\033' || c == '\007')
-	return QUIT;
-    else
-	return NORM;
+	mpos += strlen(buf);
+    return retval;
+}
+
+/*
+ * edit_str:
+ *	Edit a string option on the options screen, starting
+ *	from its current value.  Erasing everything and
+ *	confirming yields the empty string only when
+ *	allow_empty (all five string options, where empty
+ *	means unset and option() puts the default back);
+ *	otherwise an empty or all-blank result keeps the old
+ *	value.  ESC cancels and keeps the old value.
+ */
+static int
+edit_str(opt, win, allow_empty)
+register char *opt;
+WINDOW *win;
+int allow_empty;
+{
+    register int oy, ox, retval;
+    char buf[MAXSTR];
+
+    getyx(win, oy, ox);
+    strncpy(buf, opt, MAXSTR - 1);
+    buf[MAXSTR - 1] = '\0';
+    retval = edit_line(buf, win, FALSE, NULL);
+    if (retval == NORM
+	&& (allow_empty || buf[strspn(buf, " \t")] != '\0'))
+	strcpy(opt, buf);
+    wmove(win, oy, ox);
+    waddstr(win, opt);
+    wclrtoeol(win);
+    waddch(win, '\n');
+    wrefresh(win);
+    return retval;
 }
 
 #ifdef WIZARD

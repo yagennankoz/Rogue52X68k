@@ -496,7 +496,7 @@ identify()
 	return;
     }
     if (isupper(ch))
-	str = monsters[ch-'A'].m_name;
+	str = monst_name_ch(ch);
     else switch (ch)
     {
 	case '|':

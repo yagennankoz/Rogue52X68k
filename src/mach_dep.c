@@ -9,7 +9,7 @@
  * X68000 port: the Unix installation-dependent machinery of the
  * original (signals, setuid score file, load-average/user-count
  * checks, lock file, termcap/sgtty handling) is omitted by design.
- * What remains is screen setup, typeahead flushing, and reading
+ * What remains is screen setup and reading
  * the Human68k clock for the dungeon seed and tombstone year.
  * The ranking is kept in ROGUE52.SCR / ROGUE52W.SCR (rip.c).
  */
@@ -29,16 +29,6 @@ setup()
     if (COLS > MAXCOLS)
 	COLS = MAXCOLS;
     noecho();
-}
-
-/*
- * flush_type:
- *	Flush typeahead for traps, etc.
- */
-flush_type()
-{
-    if (fight_flush)
-	plat_key_flush();
 }
 
 /*

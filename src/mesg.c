@@ -98,7 +98,7 @@ static const char *mesg_defaults[MESG_COUNT] = {
 	"Faint",	/* 68 io.c:349 */
 	"Level: %d  Gold: %-5d  Hp: %*d(%*d)  Str: %2d(%d)  Ac: %-2d  Exp: %d/%ld  %s",	/* 69 io.c:366 */
 	"Terse output: ",	/* 70 options.c:33 */
-	"Flush typeahead during battle: ",	/* 71 options.c:35 */
+	"Flush typeahead during battle: ",	/* 71 (unused; was the flush option prompt) */
 	"Show position only at end of run: ",	/* 72 options.c:37 */
 	"Do inventories one line at a time: ",	/* 73 options.c:39 */
 	"Ask me about unidentified things: ",	/* 74 options.c:41 */
@@ -922,7 +922,7 @@ static const char *mesg_defaults[MESG_COUNT] = {
 	"",	/* 892 unused gap */
 	"\twizard mode on/off",	/* 893 extern.c */
 	"Wide dungeon (96x31, 4x4 rooms): ",	/* 894 options.c */
-	"Restart now to apply the wide change? ",	/* 895 options.c */
+	"Restart now to apply the mode change? ",	/* 895 options.c */
 	"%1$s hit",	/* 896 fight.c (terse hit, full sentence) */
 	"%1$s scored an excellent hit on %2$s",	/* 897 fight.c */
 	"%1$s hit %2$s",	/* 898 fight.c */
@@ -983,6 +983,14 @@ static const char *mesg_defaults[MESG_COUNT] = {
 	"A%2$s %3$s ring",	/* 949 things.c (ring unknown; %2$s article, %3$s stone) */
 	"A ring called %2$s(%3$s)",	/* 950 things.c (ring guess; %2$s call name, %3$s stone) */
 	"A%2$s ring of %3$s(%4$s)",	/* 951 things.c (ring known; %2$s plus, %3$s name, %4$s stone) */
+	"slime",	/* 952 monsters.c (slime name, replaces snake) */
+	"The slime divides!",	/* 953 monsters.c (slime split) */
+	"Slime instead of snake: ",	/* 954 options.c (slime option) */
+	" (%s mode)",	/* 955 rip.c (ranking mode suffix; %s = mode name) */
+	"normal",	/* 956 rip.c (ranking mode name) */
+	"wide",	/* 957 rip.c (ranking mode name) */
+	"slime",	/* 958 rip.c (ranking mode name) */
+	"wide+slime",	/* 959 rip.c (ranking mode name) */
 };
 
 static const unsigned short mesg_offsets[MESG_COUNT] = {
@@ -1937,6 +1945,14 @@ static const unsigned short mesg_offsets[MESG_COUNT] = {
 	50144,
 	50272,
 	50400,
+	50528,
+	50592,
+	50656,
+	50720,
+	50784,
+	50848,
+	50912,
+	50976,
 };
 
 static const unsigned short mesg_caps[MESG_COUNT] = {
@@ -2891,6 +2907,14 @@ static const unsigned short mesg_caps[MESG_COUNT] = {
 	128,
 	128,
 	128,
+	64,
+	64,
+	64,
+	64,
+	64,
+	64,
+	64,
+	64,
 };
 
 static struct mesg_status last_status;

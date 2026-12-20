@@ -67,11 +67,12 @@
 #define SV_MAX_MONST	128
 
 /* The header flags field records
- * the mode (0 normal, 1 wide).  A wide save restores as
- * wide and a normal save as normal, whatever the wide
- * option says; the option takes over again at the next
+ * the mode: bit 0 wide, bit 1 slime (the ranking
+ * division the game started in; see rip.c).  A save
+ * restores in its recorded mode whatever the wide/slime
+ * options say; the options take over again at the next
  * new game.  Declining the offer (or a damaged save)
- * starts the new game in the option's mode and keeps the
+ * starts the new game in the options' mode and keeps the
  * save.  The sv_* values below describe the save being
  * parsed. */
 static int sv_mode;
@@ -1268,8 +1269,8 @@ static int sv_write_file(const unsigned char *payload, int len)
     memcpy(header, "R52S", 4);
     header[4] = SV_VERSION & 0xff;
     header[5] = (SV_VERSION >> 8) & 0xff;
-    header[6] = wide_mode & 0xff;	/* mode */
-    header[7] = (wide_mode >> 8) & 0xff;
+    header[6] = (wide_mode | (slime_mode << 1)) & 0xff; /* mode */
+    header[7] = 0;
     header[8] = (unsigned char) len;
     header[9] = (unsigned char) (len >> 8);
     header[10] = (unsigned char) (len >> 16);
@@ -1480,13 +1481,13 @@ int x68k_save_offer(void)
      * geometry; the mode switches only on a validated
      * restore, below. */
     sv_mode = buf[6] | (buf[7] << 8);
-    if (sv_mode != 0 && sv_mode != 1) {
+    if (sv_mode < 0 || sv_mode > 3) {
 	free(buf);
 	goto damaged;
     }
-    sv_nrooms = sv_mode ? 16 : 9;
-    sv_cols = sv_mode ? 96 : 80;
-    sv_rows = sv_mode ? 31 : 24;
+    sv_nrooms = (sv_mode & 1) ? 16 : 9;
+    sv_cols = (sv_mode & 1) ? 96 : 80;
+    sv_rows = (sv_mode & 1) ? 31 : 24;
 
     clear();
     plat_wset_cat(stdscr, PLAT_CAT_PROMPT);

@@ -635,6 +635,70 @@ static void text_run(WINDOW *win, int y, int x0, int x1)
 			       (x1 - x0) - 1, buf);
 }
 
+/* ---------------- insertion caret overlay ----------------
+ *
+ * The text face is bitmap text VRAM: one byte per plane
+ * per dot row, 8 dots per column, MSB leftmost.  A caret
+ * on a column boundary is therefore just the rightmost
+ * dot column of the cell left of the boundary plus the
+ * leftmost dot column of the cell right of it.  XORing
+ * those dots in planes 0 and 1 (the two planes B_PUTMES
+ * addresses) inverts the low palette bits, so the bar
+ * contrasts with both the background and any glyph stroke
+ * it crosses, whatever colour the text uses; XORing again
+ * restores the pixels exactly, with no redraw and no
+ * dependence on what the glyphs underneath are (ANK or
+ * Shift_JIS alike).  The cell buffers and the physical
+ * shadow never see the caret, so the edited string does
+ * not shift by a column. */
+static WINDOW *caret_win;
+static int caret_y, caret_x, caret_active;
+
+static void caret_xor(void)
+{
+    int old = _iocs_b_super(0);
+    int p, r;
+    for (p = 0; p < 2; p++) {
+	volatile unsigned char *plane =
+	    TVRAM_BASE + p * TVRAM_PLANE;
+	for (r = 1; r < 15; r++) {
+	    volatile unsigned char *row = plane +
+		((caret_y + PLAT_ORIGIN_Y) * 16 + r) *
+		TVRAM_ROWBYTES + PLAT_ORIGIN_X;
+	    if (caret_x > 0)
+		row[caret_x - 1] ^= 0x01;
+	    if (caret_x < COLS)
+		row[caret_x] ^= 0x80;
+	}
+    }
+    if (old > 0) _iocs_b_super(old);
+}
+
+void plat_caret_show(WINDOW *win, int y, int x)
+{
+    if (!initialised)
+	return;
+    plat_caret_hide();
+    if (y < 0) y = 0;
+    if (y >= LINES) y = LINES - 1;
+    if (x < 0) x = 0;
+    if (x > COLS) x = COLS;
+    caret_win = win;
+    caret_y = y;
+    caret_x = x;
+    caret_active = 1;
+    caret_xor();
+}
+
+void plat_caret_hide(void)
+{
+    if (!caret_active)
+	return;
+    caret_active = 0;
+    caret_win = NULL;
+    caret_xor();
+}
+
 static int cell_eq(const struct plat_cell *a, const struct plat_cell *b)
 {
     return a->ch == b->ch && a->cat == b->cat && a->attr == b->attr;
@@ -651,6 +715,10 @@ int wrefresh(WINDOW *win)
     int full, y, x, diff = 0;
     if (!initialised)
 	plat_init();
+    /* a redraw would overwrite the caret's overlaid dots
+     * and desynchronise the XOR restore; take it down
+     * first (the line editor re-shows it after refresh) */
+    plat_caret_hide();
     full = win->clearok || !phys_valid || phys_win != win ||
 	phys_mono != monochrome ||
 	phys_hybrid != win->hybrid ||
@@ -771,6 +839,7 @@ static void tv_clear_visible(void)
 
 void plat_set_geometry(int wide)
 {
+    plat_caret_hide();	/* before COLS changes under it */
     if (wide) {
 	LINES = 31;
 	COLS = 96;
@@ -810,8 +879,15 @@ int plat_init(void)
     }
     for (i = 0; i < 16; i++)
 	saved_palette[i] = _iocs_tpalet(i, -1);
-    saved_fnkmod = _dos_c_fnkmod(-1);
-    _dos_c_fnkmod(1);		/* hide function-key row (0 = shown) */
+    /* _C_FNKMOD modes: 0 = function-key labels, 1 = shift
+     * function-key labels, 2 = nothing shown, 3 = ordinary
+     * row; -1 queries the current mode.  Only the low word
+     * of the return value is meaningful, so mask and range
+     * check it before trusting it as the mode to restore. */
+    saved_fnkmod = _dos_c_fnkmod(-1) & 0xffff;
+    if (saved_fnkmod > 3)
+	saved_fnkmod = -1;
+    _dos_c_fnkmod(2);		/* hide the function-key row */
     _iocs_b_consol(PLAT_ORIGIN_X, PLAT_ORIGIN_Y,
 		       PLAT_ORIGIN_X + COLS - 1,
 		       PLAT_ORIGIN_Y + LINES - 1);
@@ -848,19 +924,25 @@ void plat_shutdown(void)
     int i, old;
     if (!initialised)
 	return;
+    plat_caret_hide();
     old = _iocs_b_super(0);
     tv_clear_rows(0, LINES - 1);
     if (old > 0) _iocs_b_super(old);
     for (i = 0; i < 16; i++)
 	_iocs_tpalet(i, saved_palette[i]);
     _iocs_b_consol(0, 0, saved_consol_x2, saved_consol_y2);
-    if (saved_fnkmod >= 0)
-	_dos_c_fnkmod(saved_fnkmod);
     _iocs_b_clr_al();
-    _iocs_b_locate(0, 0);
     _iocs_b_color(3);
     _iocs_b_curon();
     _dos_c_curon();
+    /* Restore the function-key row last: setting the mode
+     * redraws the labels and resets the scroll range, so
+     * re-assert the saved console region afterwards and
+     * clear nothing after this point. */
+    if (saved_fnkmod >= 0)
+	_dos_c_fnkmod(saved_fnkmod);
+    _iocs_b_consol(0, 0, saved_consol_x2, saved_consol_y2);
+    _iocs_b_locate(0, 0);
     initialised = 0;
     phys_valid = 0;
     phys_win = 0;
@@ -1296,6 +1378,8 @@ int mvprintw(int y, int x, const char *fmt, ...)
  */
 
 static unsigned char bits_now[16], bits_prev[16];
+static unsigned char flush_held[16];	/* held at last flush */
+static int ack_mode;
 static struct plat_key pending[8];
 static int pending_head, pending_count;
 
@@ -1363,7 +1447,9 @@ static int fallback_code(int scan, int mods)
 int plat_key_poll(struct plat_key *key)
 {
     static signed char qcode[128];
-    int scan, mods, k;
+    static unsigned char qscan[32];
+    static signed char qevcode[32];
+    int scan, mods, k, nq = 0, i;
 
     if (pending_count > 0) {
 	*key = pending[pending_head];
@@ -1378,6 +1464,11 @@ int plat_key_poll(struct plat_key *key)
 	k = _iocs_b_keyinp();
 	if (((k >> 8) & 0xff) < 0x80)
 	    qcode[(k >> 8) & 0xff] = (signed char)(k & 0xff);
+	if (nq < 32) {
+	    qscan[nq] = (unsigned char)((k >> 8) & 0xff);
+	    qevcode[nq] = (signed char)(k & 0xff);
+	    nq++;
+	}
     }
     mods = plat_mods();
     for (scan = 1; scan < 0x80; scan++) {
@@ -1393,6 +1484,31 @@ int plat_key_poll(struct plat_key *key)
 	pending_count++;
     }
     memcpy(bits_prev, bits_now, sizeof(bits_now));
+    if (pending_count == 0 && ack_mode) {
+	/* No down-edge: a queued fresh press still counts.
+	 * A queued release clears the held-at-flush mark for
+	 * that key, so a re-press after a missed key-off
+	 * (level bit stuck set, hence no edge) acknowledges,
+	 * while repeat events of a key held since the flush
+	 * do not. */
+	for (i = 0; i < nq; i++) {
+	    scan = qscan[i];
+	    if (scan >= 0x80) {
+		flush_held[(scan & 0x7f) >> 3] &=
+		    ~(1 << (scan & 7));
+		continue;
+	    }
+	    if (scan == PLAT_SCAN_SHIFT || scan == PLAT_SCAN_CTRL)
+		continue;
+	    if (bit_of(flush_held, scan))
+		continue;
+	    key->scan = scan;
+	    key->code = qevcode[i] > 0 ? qevcode[i]
+		: fallback_code(scan, mods);
+	    key->mods = mods;
+	    return 1;
+	}
+    }
     if (pending_count == 0)
 	return 0;
     *key = pending[pending_head];
@@ -1420,7 +1536,13 @@ void plat_key_flush(void)
 	_iocs_b_keyinp();
     bits_update();
     memcpy(bits_prev, bits_now, sizeof(bits_now));
+    memcpy(flush_held, bits_now, sizeof(bits_now));
     pending_head = pending_count = 0;
+}
+
+void plat_key_ack_mode(int on)
+{
+    ack_mode = on;
 }
 
 void plat_key_scan_init(void)
@@ -1438,19 +1560,6 @@ void plat_key_scan(void)
 
 int plat_key_down(int scan) { return bit_of(bits_now, scan); }
 
-/* Any non-modifier key currently held (BITSNS level, after a
- * plat_key_scan()).  Used by the --More-- drain/release waits. */
-int plat_any_key_down(void)
-{
-    int scan;
-    for (scan = 0; scan < 0x80; scan++) {
-        if (scan == PLAT_SCAN_SHIFT || scan == PLAT_SCAN_CTRL)
-            continue;
-        if (bit_of(bits_now, scan))
-            return 1;
-    }
-    return 0;
-}
 int plat_key_pressed(int scan)
 {
     return bit_of(bits_now, scan) && !bit_of(bits_prev, scan);

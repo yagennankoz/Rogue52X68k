@@ -973,9 +973,17 @@ extern char mesg_pool[];
 #define MESG_OFF_949 50144	/* item name template */
 #define MESG_OFF_950 50272	/* item name template */
 #define MESG_OFF_951 50400	/* item name template */
+#define MESG_OFF_952 50528	/* slime name */
+#define MESG_OFF_953 50592	/* slime split */
+#define MESG_OFF_954 50656	/* slime option */
+#define MESG_OFF_955 50720	/* ranking mode suffix */
+#define MESG_OFF_956 50784	/* ranking mode: normal */
+#define MESG_OFF_957 50848	/* ranking mode: wide */
+#define MESG_OFF_958 50912	/* ranking mode: slime */
+#define MESG_OFF_959 50976	/* ranking mode: wide+slime */
 
-#define MESG_COUNT 951
-#define MESG_POOL_SIZE 50528
+#define MESG_COUNT 959
+#define MESG_POOL_SIZE 51040
 
 /* Default definition file, looked up in the current directory.
  * The option system can select another file; this is

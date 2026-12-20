@@ -18,6 +18,12 @@
  * temporary file then replaces the original.  If anything fails
  * the temporary file is removed and the original kept.
  *
+ * The five string options are special (see optfile.h): a
+ * line is written only when the user set the value
+ * explicitly; otherwise saving drops any such line the
+ * file already had and the built-in default applies.  An
+ * empty value in the file counts as unset.
+ *
  * File I/O is Human68k DOS directly; no stdio/printf is pulled in.
  */
 #include <string.h>
@@ -38,7 +44,7 @@ struct opt_item {
 
 static struct opt_item opt_items[] = {
     { "terse",  OPT_BOOL, &terse,       0 },
-    { "flush",  OPT_BOOL, &fight_flush, 0 },
+    { "slime",  OPT_BOOL, &slime_opt, 0 },
     { "jump",   OPT_BOOL, &jump,        0 },
     { "step",   OPT_BOOL, &slow_invent, 0 },
     { "askme",  OPT_BOOL, &askme,       0 },
@@ -53,18 +59,131 @@ static struct opt_item opt_items[] = {
 };
 #define OPT_ITEM_COUNT (sizeof opt_items / sizeof opt_items[0])
 
+/* Set when a string value came from the option file or was
+ * changed on the options screen; while clear, the built-in
+ * default applies and no line is written back.  The fruit
+ * default is taken from the message definition (MESG(2));
+ * an unset player name leaves the startup prompt without a
+ * stored default to offer; unset file / mesg / color use
+ * the default file names. */
+static int fruit_explicit;
+static int name_explicit;
+static int file_explicit;
+static int mesg_explicit;
+static int color_explicit;
+
+int optfile_fruit_explicit(void)
+{
+    return fruit_explicit;
+}
+
+void optfile_fruit_mark_explicit(void)
+{
+    fruit_explicit = 1;
+}
+
+void optfile_fruit_clear_explicit(void)
+{
+    fruit_explicit = 0;
+}
+
+int optfile_name_explicit(void)
+{
+    return name_explicit;
+}
+
+void optfile_name_mark_explicit(void)
+{
+    name_explicit = 1;
+}
+
+void optfile_name_clear_explicit(void)
+{
+    name_explicit = 0;
+}
+
+int optfile_file_explicit(void)
+{
+    return file_explicit;
+}
+
+void optfile_file_set_explicit(int explicit)
+{
+    file_explicit = explicit != 0;
+}
+
+int optfile_mesg_explicit(void)
+{
+    return mesg_explicit;
+}
+
+void optfile_mesg_set_explicit(int explicit)
+{
+    mesg_explicit = explicit != 0;
+}
+
+int optfile_color_explicit(void)
+{
+    return color_explicit;
+}
+
+void optfile_color_set_explicit(int explicit)
+{
+    color_explicit = explicit != 0;
+}
+
+static int is_fruit_item(int idx)
+{
+    return opt_items[idx].sval == fruit;
+}
+
+static int is_name_item(int idx)
+{
+    return opt_items[idx].sval == whoami;
+}
+
+static int is_file_item(int idx)
+{
+    return opt_items[idx].sval == file_name;
+}
+
+static int is_mesg_item(int idx)
+{
+    return opt_items[idx].sval == mesg_file_name;
+}
+
+static int is_color_item(int idx)
+{
+    return opt_items[idx].sval == color_file_name;
+}
+
+/* Items whose line is written only when set explicitly. */
+static int item_unset(int idx)
+{
+    return (is_fruit_item(idx) && !fruit_explicit)
+	|| (is_name_item(idx) && !name_explicit)
+	|| (is_file_item(idx) && !file_explicit)
+	|| (is_mesg_item(idx) && !mesg_explicit)
+	|| (is_color_item(idx) && !color_explicit);
+}
+
 /* ---------------- snapshot ---------------- */
 
 void opt_snapshot_take(struct opt_snapshot *snap)
 {
     snap->terse = terse;
-    snap->flush = fight_flush;
+    snap->slime = slime_opt;
     snap->jump = jump;
     snap->step = slow_invent;
     snap->askme = askme;
     snap->passgo = passgo;
     snap->mono = mono;
     snap->wide = wide;
+    snap->fruit_explicit = fruit_explicit;
+    snap->name_explicit = name_explicit;
+    snap->file_explicit = file_explicit;
+    snap->mesg_explicit = mesg_explicit;
+    snap->color_explicit = color_explicit;
     strcpy(snap->name, whoami);
     strcpy(snap->fruit, fruit);
     strcpy(snap->file, file_name);
@@ -74,10 +193,15 @@ void opt_snapshot_take(struct opt_snapshot *snap)
 
 int opt_snapshot_changed(const struct opt_snapshot *snap)
 {
-    return snap->terse != terse || snap->flush != fight_flush
+    return snap->terse != terse || snap->slime != slime_opt
 	|| snap->jump != jump || snap->step != slow_invent
 	|| snap->askme != askme || snap->passgo != passgo
 	|| snap->mono != mono || snap->wide != wide
+	|| snap->fruit_explicit != fruit_explicit
+	|| snap->name_explicit != name_explicit
+	|| snap->file_explicit != file_explicit
+	|| snap->mesg_explicit != mesg_explicit
+	|| snap->color_explicit != color_explicit
 	|| strcmp(snap->name, whoami) != 0
 	|| strcmp(snap->fruit, fruit) != 0
 	|| strcmp(snap->file, file_name) != 0
@@ -191,10 +315,43 @@ static int apply_value(int idx, const char *value)
 	}
 	return 0;	/* unparsable: keep current value */
     }
+    if (len == 0) {
+	/* an empty line means unset: the fruit caller takes
+	 * the default from the message definition, the name
+	 * prompt is left without a stored default, and the
+	 * file names return to their defaults */
+	if (is_fruit_item(idx)) {
+	    fruit_explicit = 0;
+	    it->sval[0] = '\0';
+	} else if (is_name_item(idx)) {
+	    name_explicit = 0;
+	    it->sval[0] = '\0';
+	} else if (is_file_item(idx)) {
+	    file_explicit = 0;
+	    strcpy(it->sval, OPTFILE_DEFAULT_SAVE);
+	} else if (is_mesg_item(idx)) {
+	    mesg_explicit = 0;
+	    strcpy(it->sval, MESG_DEFAULT_FILE);
+	} else if (is_color_item(idx)) {
+	    color_explicit = 0;
+	    strcpy(it->sval, COLOR_DEFAULT_FILE);
+	}
+	return 1;
+    }
     if (len >= MAXSTR)
 	len = MAXSTR - 1;
     memcpy(it->sval, value, len);
     it->sval[len] = '\0';
+    if (is_fruit_item(idx))
+	fruit_explicit = 1;
+    if (is_name_item(idx))
+	name_explicit = 1;
+    if (is_file_item(idx))
+	file_explicit = 1;
+    if (is_mesg_item(idx))
+	mesg_explicit = 1;
+    if (is_color_item(idx))
+	color_explicit = 1;
     return 1;
 }
 
@@ -272,9 +429,12 @@ static int optfile_create(void)
 	return -1;
     if (write_header(fd) < 0)
 	rc = -1;
-    for (i = 0; rc == 0 && i < (int)OPT_ITEM_COUNT; i++)
+    for (i = 0; rc == 0 && i < (int)OPT_ITEM_COUNT; i++) {
+	if (item_unset(i))
+	    continue;	/* unset string: not persisted */
 	if (write_item(fd, i) < 0)
 	    rc = -1;
+    }
     if (_dos_close(fd) < 0)
 	rc = -1;
     return rc;
@@ -329,6 +489,10 @@ int optfile_save(void)
 	    /* comment / unknown / malformed: verbatim */
 	    if (write_all(out, line, len) < 0)
 		rc = -1;
+	} else if (item_unset(idx)) {
+	    /* unset string: drop the line entirely */
+	    seen[idx] = 1;
+	    last_had_newline = 1;
 	} else {
 	    struct opt_item *it = &opt_items[idx];
 	    seen[idx] = 1;
@@ -358,9 +522,14 @@ int optfile_save(void)
     if (rc == 0 && !last_had_newline)
 	if (write_str(out, "\r\n") < 0)
 	    rc = -1;
-    for (i = 0; rc == 0 && i < (int)OPT_ITEM_COUNT; i++)
-	if (!seen[i] && write_item(out, i) < 0)
+    for (i = 0; rc == 0 && i < (int)OPT_ITEM_COUNT; i++) {
+	if (seen[i])
+	    continue;
+	if (item_unset(i))
+	    continue;	/* unset string: not persisted */
+	if (write_item(out, i) < 0)
 	    rc = -1;
+    }
     _dos_close(r.fd);
     if (_dos_close(out) < 0)
 	rc = -1;

@@ -59,7 +59,7 @@ bool thrown;
     if (on(player, ISBLIND))
 	mname = MESG(596);
     else
-	mname = monsters[mn-'A'].m_name;
+	mname = monst_name(tp);
     if (roll_em(&player, tp, weap, thrown))
     {
 	did_hit = FALSE;
@@ -81,10 +81,17 @@ bool thrown;
 	did_hit = TRUE;
     }
     else
+    {
 	if (thrown)
 	    bounce(weap, mname);
 	else
 	    miss(NULL, mname);
+	/* PC Rogue slime: a missed attack usually makes it
+	 * divide (74%: rnd(100) > 25).  No cancellation
+	 * check in the original. */
+	if (tp->t_type == 'S' && on(*tp, ISSLIME) && rnd(100) > 25)
+	    slime_split(tp);
+    }
     return did_hit;
 }
 
@@ -108,7 +115,7 @@ register THING *mp;
     if (on(player, ISBLIND))
 	mname = MESG(599);
     else
-	mname = monsters[mp->t_type-'A'].m_name;
+	mname = monst_name(mp);
     if (roll_em(mp, &player, NULL, FALSE))
     {
 	if (mp->t_type != 'E')
@@ -275,8 +282,6 @@ register THING *mp;
 	}
 	miss(mname, NULL);
     }
-    if (fight_flush)
-	flush_type();
     count = 0;
     status();
 }
@@ -698,8 +703,14 @@ bool pr;
 	when 'L':
 	{
 	    register THING *gold;
+	    coord dummy;
 
-	    if (fallpos(&tp->t_pos, &tp->t_room->r_gold, TRUE))
+	    /* fallpos() writes the drop spot into the room's
+	     * gold coordinate; with no room, write to a dummy
+	     * instead of through NULL. */
+	    if (fallpos(&tp->t_pos,
+			tp->t_room != NULL ? &tp->t_room->r_gold : &dummy,
+			TRUE))
 	    {
 		gold = new_item();
 		gold->o_type = GOLD;
@@ -712,20 +723,24 @@ bool pr;
 	}
     }
     /*
-     * Get rid of the monster.
+     * Get rid of the monster.  The name is taken first:
+     * remove_mon() discards tp, so reading it afterwards
+     * would be a use-after-free.
      */
-    remove_mon(&tp->t_pos, tp, TRUE);
-    if (pr)
     {
-	/* full-sentence messages (910/911); prname()
-	 * gives "the <monster>" / "it" when blind. */
 	char eebuf[MAXSTR];
 
-	strcpy(eebuf, prname(monsters[tp->t_type-'A'].m_name, FALSE));
-	if (terse)
-	    msg(MESG(911), eebuf);
-	else
-	    msg(MESG(910), eebuf);
+	strcpy(eebuf, prname(monst_name(tp), FALSE));
+	remove_mon(&tp->t_pos, tp, TRUE);
+	if (pr)
+	{
+	    /* full-sentence messages (910/911); prname()
+	     * gives "the <monster>" / "it" when blind. */
+	    if (terse)
+		msg(MESG(911), eebuf);
+	    else
+		msg(MESG(910), eebuf);
+	}
     }
     /*
      * Do adjustments if he went up a level

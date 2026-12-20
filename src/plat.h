@@ -164,6 +164,18 @@ void plat_set_text_rows(WINDOW *win, unsigned long mask);
  * Colour category and bold/reverse of the cell are honoured
  * exactly as on a map row. */
 void plat_cell_mapface(WINDOW *win, int y, int x);
+/* Insertion caret for line editing: a vertical bar drawn
+ * on the boundary between column x-1 and column x of row
+ * y (x may be 0 or COLS for the line ends), overlaid
+ * directly on the text VRAM planes so the string itself
+ * does not shift.  Call plat_caret_show() after the
+ * refresh that drew the line, and plat_caret_hide()
+ * before the next refresh or input handling; hide
+ * restores the overlaid pixels exactly.  Any wrefresh()
+ * also hides a shown caret first, so it can never leave
+ * residue behind a redraw. */
+void plat_caret_show(WINDOW *win, int y, int x);
+void plat_caret_hide(void);
 long plat_ticks(void);		/* centiseconds since boot (ONTIME) */
 
 /* colour definition tables (filled by color.c from a definition file) */
@@ -277,6 +289,8 @@ struct plat_key {
 /* scan codes of interest (measured, and from the ix68k
  * source table for the tenkey digits) */
 #define PLAT_SCAN_ESC    0x01
+#define PLAT_SCAN_DEL    0x37	/* DEL key (CTRL+OPT.1+DEL is reset) */
+#define PLAT_SCAN_HOME   0x36	/* HOME key */
 #define PLAT_SCAN_LEFT   0x3b
 #define PLAT_SCAN_UP     0x3c
 #define PLAT_SCAN_RIGHT  0x3d
@@ -311,13 +325,21 @@ int plat_key_poll(struct plat_key *key);
 void plat_key_wait(struct plat_key *key);
 int plat_mods(void);		/* current PLAT_MOD_* state */
 void plat_key_flush(void);	/* drop queued key events */
+/* --More-- acknowledgement mode: while on, plat_key_poll()
+ * also reports a fresh queued press event even when no
+ * BITSNS down-edge accompanies it (a missed key-off can
+ * leave the level bit set, so a re-press produces no edge;
+ * the queued press/release events still arrive).  Presses
+ * of keys already held at the last plat_key_flush() are
+ * ignored (held-key repeat must not acknowledge) until a
+ * queued release for that key is seen. */
+void plat_key_ack_mode(int on);
 
 /* Held-key polling (BITSNS): call plat_key_scan() repeatedly;
  * pressed/released report edges since the previous scan. */
 void plat_key_scan_init(void);
 void plat_key_scan(void);
 int plat_key_down(int scan);
-int plat_any_key_down(void); /* non-modifier key held (level) */
 int plat_key_pressed(int scan);
 int plat_key_released(int scan);
 

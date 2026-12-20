@@ -105,12 +105,18 @@ char *plat_sprintf(char *buf, const char *fmt, ...)
 /*
  * more_ack: the --More-- acknowledgement discipline:
  *   - a key already held (or tapped into the queue) when
- *     the wait starts is drained: it never acknowledges;
+ *     the wait starts never acknowledges: the queue is
+ *     flushed and the held state is taken as the edge
+ *     baseline, so only a fresh press counts.  The wait
+ *     does NOT wait for held keys to be released: a held
+ *     attack key (or a key state stuck down) must not
+ *     block a fresh acknowledgement press indefinitely;
  *   - during a grace of about 0.39s only SPACE
- *     acknowledges;
- *   - after the grace any key acknowledges, but only as
- *     a fresh press: a key held through the grace must
- *     be released first;
+ *     acknowledges immediately; a fresh press of any
+ *     other key during the grace is remembered and
+ *     acknowledges when the grace ends, so the press is
+ *     not lost and no second press is needed;
+ *   - after the grace any fresh press acknowledges;
  *   - the wait stops a run in progress; `count' is not
  *     cleared, so a counted command resumes after the
  *     acknowledgement.
@@ -118,47 +124,60 @@ char *plat_sprintf(char *buf, const char *fmt, ...)
  * leak into the following prompt: input is event-based,
  * the held-key repeat state is reset, and merely holding
  * the key generates no further event.
- * Only endmsg's --More-- uses this; the other
+ * endmsg's --More-- uses this with any key; the
  * wait_for(' ') sites (inventory pages, score board,
- * tombstone) keep the SPACE-only rule.
+ * tombstone) use the same flush + queued-press
+ * acceptance but keep the SPACE-only rule.
  */
 static int last_scan = -1;   /* defined with key translation below */
 static int pending_char = -1;
 #define MORE_GRACE_CS 39    /* ~0.39s grace period */
 
-static void more_drain(void)
+/* Flush queued taps/typeahead and take the current held
+ * state as the edge baseline: keys already held generate
+ * no press edge and never acknowledge, while a fresh
+ * press of any other key is seen even if some key stays
+ * held (or stuck) down. */
+static void more_flush(void)
 {
-    for (;;) {
-	plat_key_flush();       /* drop queued taps/typeahead */
-	plat_key_scan();
-	if (!plat_any_key_down())
-	    break;
-    }
     plat_key_flush();
 }
 
-more_ack()
+static void more_ack(void)
 {
     long deadline;
     struct plat_key key;
+    int fresh;
 
     running = FALSE;
     last_scan = -1;
     pending_char = -1;
-    more_drain();               /* release everything first */
+    fresh = FALSE;
+    more_flush();               /* held keys never ack */
+    /* Also accept a fresh queued press with no BITSNS
+     * down-edge: if a key-off was missed the level bit
+     * stays set and a re-press makes no edge, but the
+     * queued release/press events still arrive. */
+    plat_key_ack_mode(TRUE);
     deadline = plat_ticks() + MORE_GRACE_CS;
     while (plat_ticks() < deadline) {
 	if (plat_key_poll(&key) && key.scan < 0x80 &&
 	    key.scan != PLAT_SCAN_SHIFT &&
-	    key.scan != PLAT_SCAN_CTRL && key.code == ' ')
-	    return;             /* SPACE within the grace */
+	    key.scan != PLAT_SCAN_CTRL) {
+	    if (key.code == ' ')
+		goto done;      /* SPACE within the grace */
+	    fresh = TRUE;       /* remembered, ack at grace end */
+	}
     }
-    more_drain();               /* held through grace: release */
-    for (;;) {
-	plat_key_wait(&key);    /* one fresh press, any key */
-	if (key.scan < 0x80)
-	    break;
+    if (!fresh) {
+	for (;;) {
+	    plat_key_wait(&key);/* one fresh press, any key */
+	    if (key.scan < 0x80)
+		break;
+	}
     }
+done:
+    plat_key_ack_mode(FALSE);
     last_scan = -1;
     pending_char = -1;
 }
@@ -301,6 +320,19 @@ static int translate(struct plat_key *key)
     {
 	if (key->scan == PLAT_SCAN_KP_ENTER)
 	    return '\n';
+	/* cursor / DEL keys have no character code; give the
+	 * line editor internal codes (scan-based, so DEL is
+	 * distinct from BS even if both report 0x7f) */
+	if (key->scan == PLAT_SCAN_LEFT)
+	    return X68K_KEY_LEFT;
+	if (key->scan == PLAT_SCAN_RIGHT)
+	    return X68K_KEY_RIGHT;
+	if (key->scan == PLAT_SCAN_DEL)
+	    return X68K_KEY_DEL;
+	if (key->scan == PLAT_SCAN_HOME)
+	    return X68K_KEY_HOME;
+	if (key->scan == PLAT_SCAN_KP_CLR)
+	    return X68K_KEY_END;
 	return key->code ? key->code : -1;
     }
     if (key->scan == PLAT_SCAN_F10)
@@ -379,9 +411,12 @@ int readchar(void)
 	    ch = translate(&key);
 	    if (ch < 0)
 		continue;
-	    if (!text_input && (is_repeatable(ch) ||
+	    if ((text_input && (ch == X68K_KEY_LEFT ||
+				ch == X68K_KEY_RIGHT ||
+				ch == X68K_KEY_DEL || ch == '\b')) ||
+		(!text_input && (is_repeatable(ch) ||
 		(ch == 'f' && pending_char >= 0 &&
-		 is_repeatable(pending_char) && pending_char != '.')))
+		 is_repeatable(pending_char) && pending_char != '.'))))
 	    {
 		/* plain/shift direction, rest, or the 'f' half
 		 * of a Ctrl+direction careful run */
@@ -394,7 +429,7 @@ int readchar(void)
 		last_scan = -1;
 	    return ch;
 	}
-	if (!text_input && last_scan >= 0)
+	if (last_scan >= 0)
 	{
 	    plat_key_scan();
 	    if (!plat_key_down(last_scan))
@@ -579,13 +614,45 @@ status()
 
 /*
  * wait_for
- *	Sit around until the guy types the right key
+ *	Sit around until the guy types the right key.
+ *	The SPACE form (help, inventory pages, tombstone,
+ *	score board, ...) uses the same acknowledgement
+ *	discipline as more_ack(): queued taps are flushed
+ *	and the held state is the edge baseline, so a SPACE
+ *	already held never acknowledges, while a fresh
+ *	queued SPACE press is accepted even with no BITSNS
+ *	down-edge (a missed key-off leaves the level bit
+ *	set, so a re-press makes no edge).  Only SPACE
+ *	acknowledges; other fresh presses are consumed and
+ *	ignored.  The acknowledging press is flushed away
+ *	so it cannot leak into the following prompt.
+ *	Normal command input does not use this: accepting
+ *	queued presses there would revive typeahead.
  */
 wait_for(ch)
 register char ch;
 {
     register char c;
+    struct plat_key key;
 
+    if (ch == ' ')
+    {
+	last_scan = -1;
+	pending_char = -1;
+	plat_key_flush();	/* held SPACE never acks */
+	plat_key_ack_mode(TRUE);
+	for (;;)
+	{
+	    plat_key_wait(&key);
+	    if (key.scan < 0x80 && key.code == ' ')
+		break;
+	}
+	plat_key_ack_mode(FALSE);
+	last_scan = -1;
+	pending_char = -1;
+	plat_key_flush();	/* no leak to next prompt */
+	return;
+    }
     if (ch == '\n')
 	while ((c = readchar()) != '\n' && c != '\r')
 	    continue;

@@ -394,7 +394,7 @@ char *name;
 			if (terse)
 			    msg(MESG(804), name);
 			else
-			    msg(MESG(805), name, monsters[ch-'A'].m_name);
+			    msg(MESG(805), name, monst_name(tp));
 		    }
 		}
 		else if (hit_hero && ce(pos, hero))

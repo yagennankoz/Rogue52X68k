@@ -305,7 +305,6 @@ register coord *tc;
 	    else
 		msg(MESG(669));
     }
-    flush_type();
     return tr;
 }
 

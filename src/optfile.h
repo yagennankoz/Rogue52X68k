@@ -5,7 +5,7 @@
  * Options live in a dedicated text file (ROGUE52.OPT in the
  * current directory), one "key = value" per line.  All
  * thirteen options are persisted: the original nine
- * (terse/flush/jump/step/askme/passgo, name/fruit/file), the
+ * (terse/jump/step/askme/passgo, name/fruit/file), the
  * monochrome switch (mono), the message / colour definition
  * file names (mesg/color) and the wide mode switch (wide).
  *
@@ -14,6 +14,23 @@
  * missing keys are appended.  A missing file is created with
  * every item.  Write failures are reported to the caller but
  * never stop the game.
+ *
+ * The five string options are the exceptions: unless the
+ * user set one explicitly (a line in the file, a change on
+ * the options screen, or a name typed at the startup
+ * prompt), no line is written for it and the built-in
+ * default applies.  An unset fruit takes its default from
+ * the message definition in force (MESG(2)), so switching
+ * definitions also switches the default fruit; an unset
+ * player name leaves the startup prompt without a default,
+ * and accepting the prompt empty plays under the
+ * definition's default name (MESG(5)) without persisting
+ * it.  Unset file / mesg / color use the default file
+ * names below.  An explicit value always wins and is never
+ * overwritten by a definition switch.  Clearing a value
+ * on the options screen (or an empty line in the file)
+ * returns to the unset state, and saving then removes any
+ * such line from the file.
  */
 #ifndef OPTFILE_H
 #define OPTFILE_H
@@ -21,11 +38,20 @@
 #define OPTFILE_NAME "ROGUE52.OPT"
 #define OPTFILE_TMP  "ROGUE52.TMP"
 
+/* Default save file name (the mesg / color defaults are
+ * MESG_DEFAULT_FILE / COLOR_DEFAULT_FILE). */
+#define OPTFILE_DEFAULT_SAVE "rogue.sav"
+
 /* Snapshot of every option value, for change detection around
  * the options screen (and for reverting a definition file name
  * that cannot be opened). */
 struct opt_snapshot {
-    int terse, flush, jump, step, askme, passgo, mono, wide;
+    int terse, slime, jump, step, askme, passgo, mono, wide;
+    int fruit_explicit;
+    int name_explicit;
+    int file_explicit;
+    int mesg_explicit;
+    int color_explicit;
     char name[80];
     char fruit[80];
     char file[80];
@@ -51,5 +77,42 @@ int optfile_load(void);
  * comments / unknown lines / order.  Returns 0 on success, -1 on
  * failure (the previous file is left in place where possible). */
 int optfile_save(void);
+
+/* Non-zero if the fruit name was set explicitly (option file or
+ * options screen), so the definition-file default must not
+ * replace it. */
+int optfile_fruit_explicit(void);
+
+/* Mark the fruit name as explicitly set (options screen edit). */
+void optfile_fruit_mark_explicit(void);
+
+/* Return the fruit name to the unset (definition-default) state;
+ * the next save removes any fruit line from the file. */
+void optfile_fruit_clear_explicit(void);
+
+/* Non-zero if the player name was set explicitly (option file,
+ * options screen, or typed at the startup prompt), so it is
+ * persisted and offered as the prompt default. */
+int optfile_name_explicit(void);
+
+/* Mark the player name as explicitly set. */
+void optfile_name_mark_explicit(void);
+
+/* Return the player name to the unset state; the next save
+ * removes any name line from the file. */
+void optfile_name_clear_explicit(void);
+
+/* Same explicit/unset tracking for the file, mesg and color
+ * file names: while unset, the default file name applies
+ * and no line is written back.  The mark/clear functions
+ * take the new explicit state (non-zero = explicit), so a
+ * failed definition reload can restore the snapshot state
+ * together with the snapshot value. */
+int optfile_file_explicit(void);
+void optfile_file_set_explicit(int explicit);
+int optfile_mesg_explicit(void);
+void optfile_mesg_set_explicit(int explicit);
+int optfile_color_explicit(void);
+void optfile_color_set_explicit(int explicit);
 
 #endif /* OPTFILE_H */

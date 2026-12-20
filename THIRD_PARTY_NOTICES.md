@@ -27,6 +27,22 @@ The reconstructed source is distributed under the same BSD
 [LICENSE](LICENSE). Its LICENSE file carries no additional
 copyright notice for the reconstruction work itself.
 
+## PC Rogue slime (behaviour reference only)
+
+The optional `slime` mode reproduces the behaviour of the slime
+monster from PC Rogue 1.48 (A.I. Design, for Epyx), which takes
+the snake's place there.  No PC Rogue source code is used or
+transcribed in this port: the slime's statistics and behaviour
+(2 hit dice, armour class 8, 1d3 damage; sluggish unless next to
+the player; dividing when the player's attack misses) were taken
+from published descriptions -- the RogueForge edition of
+*The Rogue's Vade-Mecum* (https://rogueforge.net/docs/vade-mecum/),
+the RogueForge PC Rogue 1.48 page
+(https://rogueforge.net/games/pc-rogue-1-48/), and MaiZure's
+"Decoded Rogue" walkthrough of the DOS version
+(https://www.maizure.org/projects/decoded-rogue/SLIME_decoded.txt)
+-- and implemented independently for this port.
+
 ## libx68k (elf2x68k runtime library)
 
 The distributed executable links runtime code from libx68k, the

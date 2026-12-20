@@ -17,7 +17,7 @@ The `bin/` directory holds the executable set.
 
 | File | Description |
 |---|---|
-| `ROGUE52.X` | Executable (186,894 bytes, MD5 `cc57afdeef4a9a429c97afe379356801`) |
+| `ROGUE52.X` | Executable (194,826 bytes, MD5 `ed1da978d06680405a08932f9d569638`) |
 | `MESG_E.TXT` | English message definitions |
 | `MESG_J.TXT` | Japanese message definitions (Shift_JIS) |
 | `COLOR.TXT` | Colour definitions |
@@ -26,8 +26,8 @@ The `bin/` directory holds the executable set.
 Put these in one directory and run `ROGUE52.X`. The game also runs
 without the definition files, using the built-in defaults (English
 messages and the default colour scheme). For Japanese, select
-`MESG_J.TXT` as the message file on the options screen (`o`), or edit
-the `mesg =` line in `ROGUE52.OPT`.
+`MESG_J.TXT` as the message file on the options screen (`o`), or add a
+`mesg = MESG_J.TXT` line to `ROGUE52.OPT`.
 
 ## How to play
 
@@ -49,16 +49,32 @@ Key points:
 
 Press `o` for the options screen and select items by letter key.
 Settings persist in `ROGUE52.OPT`. In addition to the nine original
-options (terse / flush / jump / step / askme / passgo / name / fruit /
-file), this port adds:
+options (terse / jump / step / askme / passgo / name / fruit / file;
+the original flush option is dropped, as this port has no typeahead
+queue for it to flush), this port adds:
 
 - `mono`: monochrome display (ignores colour definitions)
 - `mesg`: message definition file name
 - `color`: colour definition file name
 - `wide`: wide mode (96x31 display, 4x4 room grid)
+- `slime`: replace the S-slot snake with the PC Rogue (Epyx) slime:
+  2 hit dice, armour class 8, 1d3 damage; sluggish (acts every other
+  turn) unless next to you, and when your attack misses it, it
+  divides with 74% probability (the child is a fresh slime on a
+  free neighbouring cell; the parent keeps its hit points).  The
+  Changing it asks whether to restart at once; answering No
+  applies it from the next game (the current game keeps its
+  monsters).  Rankings are kept separately for normal / wide /
+  slime / wide+slime (judged by the mode at the start of the
+  game; the mode is recorded in the save, so a restored game
+  returns to its saved division)
 
 askme and passgo default to on (an existing `ROGUE52.OPT` takes
-precedence). Leaving the options screen reloads both definition files,
+precedence). Unless `fruit` is set explicitly, the fruit name comes
+from the message definition (`slime-mold` in the English definition).
+String options show their current value for editing, with a vertical caret bar shown between characters at the insertion point (cursor keys move, typing inserts, BS/DEL erase, HOME/CLR go to the start/end, Ctrl-U clears).
+Erasing any string option (`name` / `fruit` / `file` / `mesg` / `color`) completely and pressing RETURN unsets it again: its line is removed from `ROGUE52.OPT` and the default returns
+(the fruit returns to the definition default, the startup name prompt no longer offers a stored default, and `file` / `mesg` / `color` return to `rogue.sav` / `MESG_E.TXT` / `COLOR.TXT`). Unset string options are not written to `ROGUE52.OPT` at all. Leaving the options screen reloads both definition files,
 so you can edit a file in place, enter and leave the options screen,
 and see the change immediately.
 
@@ -66,15 +82,16 @@ and see the change immediately.
 
 A 96x31 screen with a 4x4 room grid instead of 3x3. Monster, item, and
 trap counts scale with the room count. The ranking is separate from
-normal mode (`ROGUE52W.SCR`). Changing the option asks whether to
-restart immediately.
+normal mode (`ROGUE52W.SCR`). Changing the option (or `slime`)
+asks whether to restart immediately.
 
 ## Save and ranking
 
 - `S` saves the game (default file `rogue.sav`). Saves are single-use:
   a successful restore deletes the save file. Restore is offered at
   startup
-- Rankings persist in `ROGUE52.SCR` (`ROGUE52W.SCR` for wide mode).
+- Rankings persist in a separate file per mode combination
+  (`ROGUE52.SCR` / `ROGUE52W.SCR` / `ROGUE52S.SCR` / `ROGUE5WS.SCR`).
   Multiple entries under the same name are allowed. Wizard use and a
   fixed seed given as an argument disable scoring
 
@@ -82,7 +99,7 @@ restart immediately.
 
 ### Message definitions (MESG_E.TXT / MESG_J.TXT)
 
-881 messages are externally definable (numbered up to 951, with
+888 messages are externally definable (numbered up to 959, with
 unused numbers left as gaps), in section-plus-number form:
 
 ```

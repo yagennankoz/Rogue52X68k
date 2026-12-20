@@ -7,16 +7,19 @@
 # ROGUE52.OPT with these values on first startup if it is missing,
 # and rewrites only the value part of known-key lines when options
 # change (comments, unknown lines and order are preserved).
+# No string lines: unset string options use their defaults
+# (fruit = the message definition's name, slime-mold / the
+# MESG_J.TXT equivalent; name = no stored default at the
+# startup prompt; file = rogue.sav; mesg = MESG_E.TXT;
+# color = COLOR.TXT) and are not written back.  Add e.g.
+# "mesg = MESG_J.TXT" here to fix your own; an empty value
+# counts as unset, and clearing a value on the options
+# screen removes its line again.
 terse = false
-flush = false
+slime = false
 jump = false
 step = false
 askme = true
 passgo = true
 mono = false
-name = 
-fruit = slime-mold
-file = rogue.sav
-mesg = MESG_E.TXT
-color = COLOR.TXT
 wide = false

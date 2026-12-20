@@ -100,7 +100,6 @@
 
 [options]
 70 = "Terse output: "
-71 = "Flush typeahead during battle: "
 72 = "Show position only at end of run: "
 73 = "Do inventories one line at a time: "
 74 = "Ask me about unidentified things: "
@@ -912,7 +911,7 @@
 
 [wide]
 894 = "Wide dungeon (96x31, 4x4 rooms): "
-895 = "Restart now to apply the wide change? "
+895 = "Restart now to apply the mode change? "
 
 [combat]
 896 = "%1$s hit"
@@ -987,3 +986,13 @@
 949 = "A%{article}s %{stone}s ring"
 950 = "A ring called %{call}s(%{stone}s)"
 951 = "A%{plus}s ring of %{name}s(%{stone}s)"
+
+[slime]
+952 = "slime"
+953 = "The slime divides!"
+954 = "Slime instead of snake: "
+955 = " (%s mode)"
+956 = "normal"
+957 = "wide"
+958 = "slime"
+959 = "wide+slime"

@@ -68,21 +68,43 @@ int x68k_restart;	/* set by score(): play another game */
  * (4x4 dungeon) ranking is separate from the normal one
  * (gold/monster counts scale, so scores are not
  * comparable):
- *   mode 0 = normal: ROGUE52.SCR
- *   mode 1 = wide:   ROGUE52W.SCR
+ *   mode 0 = normal:      ROGUE52.SCR
+ *   mode 1 = wide:        ROGUE52W.SCR
+ *   mode 2 = slime:       ROGUE52S.SCR
+ *   mode 3 = wide+slime:  ROGUE5WS.SCR
+ * The slime option likewise changes the monster set, so
+ * its scores are kept apart too.  Mode numbers 0 and 1
+ * keep their old meaning, so existing normal/wide boards
+ * carry over unchanged.
  * The loader refuses a file whose mode field does not
  * match the current game's mode.  The in-memory board is
  * reloaded when the mode changes between games in one
  * process.
  */
 #define SCORE_VERSION	1
+static int score_mode(void)
+{
+    return wide_mode + (slime_mode ? 2 : 0);
+}
 static const char *score_file(void)
 {
-    return wide_mode ? "ROGUE52W.SCR" : "ROGUE52.SCR";
+    switch (score_mode())
+    {
+    case 1: return "ROGUE52W.SCR";
+    case 2: return "ROGUE52S.SCR";
+    case 3: return "ROGUE5WS.SCR";
+    default: return "ROGUE52.SCR";
+    }
 }
 static const char *score_tmp(void)
 {
-    return wide_mode ? "ROGUE52W.SCT" : "ROGUE52.SCT";
+    switch (score_mode())
+    {
+    case 1: return "ROGUE52W.SCT";
+    case 2: return "ROGUE52S.SCT";
+    case 3: return "ROGUE5WS.SCT";
+    default: return "ROGUE52.SCT";
+    }
 }
 #define SCORE_ENTRY_SIZE 88
 #define SCORE_PAYLOAD	(10 * SCORE_ENTRY_SIZE)
@@ -110,9 +132,9 @@ static void score_load_board(void)
     int fd, len, i, j;
     unsigned long payload_len, sum;
 
-    if (board_loaded_mode == wide_mode)
+    if (board_loaded_mode == score_mode())
 	return;
-    board_loaded_mode = wide_mode;
+    board_loaded_mode = score_mode();
     memset(top_ten, 0, sizeof(top_ten));
     fd = _dos_open(score_file(), 0);
     if (fd < 0)
@@ -122,7 +144,7 @@ static void score_load_board(void)
     if (len != (int) sizeof(buf) || memcmp(buf, "R52T", 4) != 0)
 	return;
     if ((buf[4] | (buf[5] << 8)) != SCORE_VERSION ||
-	(buf[6] | (buf[7] << 8)) != wide_mode)
+	(buf[6] | (buf[7] << 8)) != score_mode())
 	return;
     payload_len = (unsigned long) buf[8] |
 	((unsigned long) buf[9] << 8) |
@@ -171,8 +193,8 @@ static void score_write_board(void)
     memcpy(buf, "R52T", 4);
     buf[4] = SCORE_VERSION & 0xff;
     buf[5] = (SCORE_VERSION >> 8) & 0xff;
-    buf[6] = wide_mode & 0xff;
-    buf[7] = (wide_mode >> 8) & 0xff;
+    buf[6] = score_mode() & 0xff;
+    buf[7] = (score_mode() >> 8) & 0xff;
     buf[8] = SCORE_PAYLOAD & 0xff;
     buf[9] = (SCORE_PAYLOAD >> 8) & 0xff;
     buf[10] = (SCORE_PAYLOAD >> 16) & 0xff;
@@ -263,6 +285,19 @@ int monst;
     wclear(hw);
     plat_wset_cat(hw, PLAT_CAT_PROMPT);
     mvwaddstr(hw, 1, 0, MESG(830));
+    if (score_mode() != 0)
+    {
+	char modebuf[64];
+	{
+	    static const char *mode_names[4];
+	    mode_names[0] = MESG(956);
+	    mode_names[1] = MESG(957);
+	    mode_names[2] = MESG(958);
+	    mode_names[3] = MESG(959);
+	    sprintf(modebuf, MESG(955), mode_names[score_mode()]);
+	}
+	waddstr(hw, modebuf);
+    }
     mvwaddstr(hw, 2, 0, MESG(831));
     plat_wset_cat(hw, PLAT_CAT_LIST);
     row = 3;
@@ -626,7 +661,7 @@ bool doart;
 	    article = FALSE;
 	otherwise:
 	    if (monst >= 'A' && monst <= 'Z')
-		sp = monsters[monst-'A'].m_name;
+		sp = monst_name_ch(monst);
 	    else
 	    {
 		sp = MESG(861);

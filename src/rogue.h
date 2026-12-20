@@ -27,6 +27,13 @@ int readchar(void);
  * Above the char range so it cannot collide with
  * a typed character; command() reads it as an int. */
 #define X68K_KEY_F10 0x100
+/* Internal codes for text editing keys (io.c translate()
+ * in text-input mode, consumed by options.c edit_line()). */
+#define X68K_KEY_LEFT  0x101
+#define X68K_KEY_RIGHT 0x102
+#define X68K_KEY_DEL   0x103
+#define X68K_KEY_HOME  0x104
+#define X68K_KEY_END   0x105	/* CLR key */
 int wait_for(int ch);
 int fatal(char *s);
 char *unctrl(int ch);
@@ -59,7 +66,7 @@ void x68k_got_genocide_set(int v);
 int x68k_rollwand_get(void);
 void x68k_rollwand_set(int v);
 int x68k_save_offer(void);	/* 1 restored, 0 declined/none, -1 damaged */
-void x68k_apply_mode(int wide); /* mode + geometry */
+void x68k_apply_mode(int mode); /* mode (wide|slime<<1) + geometry */
 extern int x68k_restart;	/* score(): play another game */
 
 /*
@@ -202,6 +209,7 @@ extern int x68k_restart;	/* score(): play another game */
 #define ISFOUND	0000020		/* creature has been seen (used for objects) */
 #define ISGREED	0000040		/* creature runs to protect gold */
 #define ISHASTE	0000100		/* creature has been hastened */
+#define ISSLIME	0000200		/* S-slot monster is a slime, not a snake */
 #define ISHELD	0000400		/* creature has been held */
 #define ISHUH	0001000		/* creature is confused */
 #define ISINVIS	0002000		/* creature is invisible */

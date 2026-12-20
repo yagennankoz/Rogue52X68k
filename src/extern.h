@@ -23,7 +23,7 @@
  * Now all the global variables
  */
 
-extern bool	after, amulet, askme, door_stop, fight_flush,
+extern bool	after, amulet, askme, door_stop, slime_opt,
 		firstmove, in_shell, jump, mono, noscore, p_know[], passgo,
 		playing, r_know[], running, s_know[], save_msg,
 		slow_invent, terse, wide, wizard, ws_know[];
@@ -37,7 +37,7 @@ extern char	_flags[], _level[], *a_names[], color_file_name[],
 		*ws_guess[], *ws_made[], *ws_type[];
 
 extern int	a_chances[], a_class[], count, dnum, food_left,
-		grid_n, nrooms, wide_mode,
+		grid_n, nrooms, wide_mode, slime_mode,
 		fung_hit, fd, group, hungry_state, inpack, lastscore,
 		level, max_level, mpos, no_command, no_food, no_move,
 		ntraps, purse, quiet, total;
@@ -51,7 +51,8 @@ extern WINDOW	*hw;
  * the standard headers included by rogue.h)
  */
 
-char	*charge_str(), *inv_name(), *killname(), *nothing(), *num(),
+char	*charge_str(), *inv_name(), *killname(), *monst_name(),
+	*monst_name_ch(), *nothing(), *num(),
 	*ring_num(), *tr_name(), *vowelstr();
 
 int	auto_save(), doctor(), endit(), leave(), nohaste(), quit(),

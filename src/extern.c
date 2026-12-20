@@ -19,7 +19,8 @@ bool ws_know[MAXSTICKS];		/* Does he know what a stick does */
 bool amulet = FALSE;			/* He found the amulet */
 bool askme = TRUE;			/* Ask about unidentified things */
 bool door_stop = FALSE;			/* Stop running when we pass a door */
-bool fight_flush = FALSE;		/* True if toilet input */
+bool slime_opt = FALSE;
+int slime_mode = 0;		/* slime option as of this game's start (ranking) */		/* S slot is the PC Rogue slime */
 bool firstmove = FALSE;			/* First move after setting door_stop */
 bool in_shell = FALSE;			/* True if executing a shell */
 bool jump = FALSE;
