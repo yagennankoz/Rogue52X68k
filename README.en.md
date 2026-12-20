@@ -17,7 +17,7 @@ The `bin/` directory holds the executable set.
 
 | File | Description |
 |---|---|
-| `ROGUE52.X` | Executable (194,826 bytes, MD5 `ed1da978d06680405a08932f9d569638`) |
+| `ROGUE52.X` | Executable (195,288 bytes, MD5 `ee35776d6fff4e7826f26af79c6b4b06`) |
 | `MESG_E.TXT` | English message definitions |
 | `MESG_J.TXT` | Japanese message definitions (Shift_JIS) |
 | `COLOR.TXT` | Colour definitions |
@@ -132,6 +132,11 @@ unused numbers left as gaps), in section-plus-number form:
 
 The Japanese translation master is `bin/MESG_J.TXT` itself; edit that
 file directly to change the translation.
+
+The definition files (`MESG_E.TXT` / `MESG_J.TXT` / `COLOR.TXT`) and
+`ROGUE52.OPT` use CR,LF line endings, following the Human68k
+convention. Older LF-only files still load (`ROGUE52.OPT` is
+normalised to CR,LF when written back).
 
 ### Colour definitions (COLOR.TXT)
 

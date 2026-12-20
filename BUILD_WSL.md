@@ -138,7 +138,7 @@ cd ~/Rogue52X68k
 md5sum src/ROGUE52.X bin/ROGUE52.X
 ```
 
-両方とも `ed1da978d06680405a08932f9d569638` になれば一致です。
+両方とも `ee35776d6fff4e7826f26af79c6b4b06` になれば一致です。
 ツールチェーンのバージョンが違う場合は、動作は同じでも MD5 は
 一致しないことがあります。
 
@@ -236,6 +236,10 @@ tar xjf elf2x68k-Linux-20261024.tar.bz2
 Windows 側のエディタでソースや Makefile を編集すると、改行が CRLF に
 なって `make` がエラーになることがあります（`missing separator` 等）。
 編集は WSL 側で行うか、エディタの改行コードを LF に設定してください。
+なお `bin/` の定義ファイル（`MESG_E.TXT` / `MESG_J.TXT` /
+`COLOR.TXT` / `ROGUE52.OPT`）と `src/MESG_E.TXT` は Human68k の
+慣習どおり CR,LF が正しく、`.gitattributes` でもそう設定して
+あります。これらは LF に直さないでください。
 既に CRLF になってしまった場合は次で直せます。
 
 ```

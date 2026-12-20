@@ -19,7 +19,7 @@
  *     wizard meaning while wizard mode is on, and Ctrl-L is
  *     the careful run east with DEL as redraw);
  *   - held movement/rest keys repeat after a delay
- *     (0.38s delay / 0.02s interval), and Shift and Ctrl
+ *     (OS repeat delay / interval), and Shift and Ctrl
  *     runs re-fire while held;
  *   - during a run/count, a different key cancels it and is
  *     consumed, checked by x68k_run_cancel().
@@ -391,7 +391,8 @@ static int translate(struct plat_key *key)
  * readchar:
  *	Return the next command character, translating cursor/tenkey/
  *	modifier combinations and synthesising held-key repeats for
- *	movement and rest (0.38s delay, then every 0.02s).
+ *	movement and rest, at the OS key-repeat delay and
+ * interval (SWITCH.X settings, via plat_repeat_*_cs()).
  */
 int readchar(void)
 {
@@ -423,7 +424,7 @@ int readchar(void)
 		last_scan = key.scan;
 		last_char = ch;
 		last_pending = (ch == 'f') ? pending_char : -1;
-		repeat_at = plat_ticks() + 38;
+		repeat_at = plat_ticks() + plat_repeat_delay_cs();
 	    }
 	    else
 		last_scan = -1;
@@ -436,7 +437,7 @@ int readchar(void)
 		last_scan = -1;
 	    else if (plat_ticks() >= repeat_at)
 	    {
-		repeat_at = plat_ticks() + 2;
+		repeat_at = plat_ticks() + plat_repeat_interval_cs();
 		if (last_char == 'f')
 		    pending_char = last_pending;
 		return last_char;

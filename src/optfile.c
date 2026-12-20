@@ -486,8 +486,19 @@ int optfile_save(void)
 	last_had_newline = len > 0 && line[len - 1] == '\n';
 	idx = parse_line(line, &eqpos, value, sizeof(value), &comment);
 	if (idx < 0) {
-	    /* comment / unknown / malformed: verbatim */
-	    if (write_all(out, line, len) < 0)
+	    /* comment / unknown / malformed: verbatim, but the
+	     * line terminator is normalised to CR,LF (the
+	     * Human68k convention) so a file that arrived with
+	     * LF endings does not end up mixed.  A piece of an
+	     * overlong line has no terminator and is copied
+	     * as-is. */
+	    int body = len;
+	    while (body > 0 && (line[body - 1] == '\n'
+				|| line[body - 1] == '\r'))
+		body--;
+	    if (write_all(out, line, body) < 0)
+		rc = -1;
+	    else if (body < len && write_str(out, "\r\n") < 0)
 		rc = -1;
 	} else if (item_unset(idx)) {
 	    /* unset string: drop the line entirely */

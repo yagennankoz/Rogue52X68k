@@ -17,7 +17,7 @@ English README: [README.en.md](README.en.md) / ゲームマニュアル: [MANUAL
 
 | ファイル | 内容 |
 |---|---|
-| `ROGUE52.X` | 実行ファイル（194,826バイト、MD5 `ed1da978d06680405a08932f9d569638`） |
+| `ROGUE52.X` | 実行ファイル（195,288バイト、MD5 `ee35776d6fff4e7826f26af79c6b4b06`） |
 | `MESG_E.TXT` | 英語メッセージ定義 |
 | `MESG_J.TXT` | 日本語メッセージ定義（Shift_JIS） |
 | `COLOR.TXT` | 配色定義 |
@@ -136,6 +136,11 @@ askme / passgo の既定値は「はい」です（既存の `ROGUE52.OPT` が�
 
 日本語訳文は `bin/MESG_J.TXT` そのものが正本です。訳文を変える場合は
 このファイルを直接編集してください。
+
+定義ファイル（`MESG_E.TXT` / `MESG_J.TXT` / `COLOR.TXT`）と
+`ROGUE52.OPT` の改行コードは、Human68k の慣習どおり CR,LF です。
+LF のみの旧ファイルも読み込めます（`ROGUE52.OPT` は書き戻し時に
+CR,LF へ正規化されます）。
 
 ### 配色定義（COLOR.TXT）
 

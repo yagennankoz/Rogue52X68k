@@ -177,6 +177,14 @@ void plat_cell_mapface(WINDOW *win, int y, int x);
 void plat_caret_show(WINDOW *win, int y, int x);
 void plat_caret_hide(void);
 long plat_ticks(void);		/* centiseconds since boot (ONTIME) */
+/* Held-key repeat timing from the OS (SWITCH.X) settings in
+ * SRAM: repeat delay at $ED003A, repeat interval at $ED003B,
+ * each 0..15 (IOCS _KEYDLY/_KEYREP values).  Delay is
+ * 200+100*n ms, interval is 30+5*n*n ms; both are returned
+ * in centiseconds, rounded to the nearest centisecond.
+ * Out-of-range SRAM values fall back to 0.38s / 0.02s. */
+int plat_repeat_delay_cs(void);
+int plat_repeat_interval_cs(void);
 
 /* colour definition tables (filled by color.c from a definition file) */
 #define PLAT_RGB(r, g, b) \

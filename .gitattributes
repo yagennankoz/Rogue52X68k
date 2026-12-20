@@ -1,8 +1,13 @@
 # 改行は LF に固定する
 * text=auto eol=lf
 
-# MESG_J.TXT は Shift_JIS なので変換せずそのまま扱う
+# 定義ファイルと ROGUE52.OPT は Human68k の慣習どおり CR,LF。
+# 変換せず、そのままのバイト列で扱う（MESG_J.TXT は Shift_JIS）
+bin/MESG_E.TXT -text
 bin/MESG_J.TXT -text
+bin/COLOR.TXT -text
+bin/ROGUE52.OPT -text
+src/MESG_E.TXT -text
 
 # 実行ファイル
 *.X binary

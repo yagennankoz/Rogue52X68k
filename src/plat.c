@@ -376,6 +376,36 @@ long plat_ticks(void)
     return (long)t.day * 8640000L + (long)t.sec;
 }
 
+/* OS key-repeat settings (SWITCH.X) live in SRAM: the repeat
+ * delay value at $ED003A and the repeat interval value at
+ * $ED003B, each 0..15, the same values IOCS _KEYDLY/_KEYREP
+ * take.  There is no IOCS call to read the settings back,
+ * and SRAM is supervisor-only: reading it directly from
+ * user mode causes a bus error.  The
+ * bytes are therefore read through IOCS _B_BPEEK, whose
+ * trap handler runs in supervisor mode.  Read on every use
+ * so a changed setting is picked up without a restart; the
+ * call happens only when a repeat is armed, so the cost is
+ * negligible and no caching is needed. */
+#define SRAM_KEYDLY_ADDR ((const void *)0x00ed003a)
+#define SRAM_KEYREP_ADDR ((const void *)0x00ed003b)
+
+int plat_repeat_delay_cs(void)
+{
+    int n = _iocs_b_bpeek(SRAM_KEYDLY_ADDR) & 0xff;
+    if (n > 15)
+	return 38;	/* fallback: 0.38s */
+    return 20 + 10 * n;	/* 200+100*n ms */
+}
+
+int plat_repeat_interval_cs(void)
+{
+    int n = _iocs_b_bpeek(SRAM_KEYREP_ADDR) & 0xff;
+    if (n > 15)
+	return 2;	/* fallback: 0.02s */
+    return (30 + 5 * n * n + 5) / 10;	/* 30+5*n*n ms, rounded */
+}
+
 /* Category from map glyph.  Only used for plain curses writes on
  * stdscr map rows; see plat.h. */
 static int auto_cat_for(WINDOW *win, int ch)

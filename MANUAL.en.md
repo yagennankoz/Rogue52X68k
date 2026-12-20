@@ -108,6 +108,7 @@ Holding a modifier with a direction makes you keep moving that way until somethi
 - **Shift + direction (or the capital letter) = plain run**: you run until you hit a wall, attack a monster, or are attacked. With the `passgo` option on, a plain run also follows turnings in passageways automatically.
 - **Ctrl + direction = careful run**: in addition to the plain-run stopping conditions, you stop when a monster, item, staircase, or found trap comes near, when a door is orthogonally adjacent, and at passage junctions. These extra stops do not work while you are blind.
 - **`f` + direction = run until something is found**: the original game's form, stopping under much the same conditions as a careful run.
+- Holding a movement or rest key (or the cursor keys, BS, or DEL while editing text) repeats it. The repeat delay and interval follow the OS (SWITCH.X) key-repeat settings.
 - Shift and Ctrl also work with the cursor keys and the tenkey, giving plain and careful runs respectively, and direction keys of every kind are accepted wherever the game asks for a direction.
 
 ### Count prefixes
