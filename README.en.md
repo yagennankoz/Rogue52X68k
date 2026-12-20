@@ -17,7 +17,7 @@ The `bin/` directory holds the executable set.
 
 | File | Description |
 |---|---|
-| `ROGUE52.X` | Executable (195,288 bytes, MD5 `ee35776d6fff4e7826f26af79c6b4b06`) |
+| `ROGUE52.X` | Executable (195,258 bytes, MD5 `51375de257da3e13397458f0ef323b07`) |
 | `MESG_E.TXT` | English message definitions |
 | `MESG_J.TXT` | Japanese message definitions (Shift_JIS) |
 | `COLOR.TXT` | Colour definitions |

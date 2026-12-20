@@ -1000,29 +1000,31 @@ static int sv_parse(const unsigned char *buf, int len, int apply)
 	    ws_type[i] = code ? MESG(502) : MESG(501);
     }
 
+    /* The know arrays are bool, but the original code ORs a
+     * count into p_know[P_MFIND] (potions.c: the number of
+     * newly seen monsters from turn_see()), so a saved value
+     * can be any nonzero byte, not just 1.  Accept any byte
+     * and normalise to bool on apply; requiring 0/1 here
+     * rejected legitimate saves as damaged. */
     for (i = 0; i < MAXSCROLLS; i++) {
 	int v = rd_u8(&r);
-	sv_chk(&r, v == 0 || v == 1);
 	if (apply && !r.err)
-	    s_know[i] = (bool) v;
+	    s_know[i] = (bool) (v != 0);
     }
     for (i = 0; i < MAXPOTIONS; i++) {
 	int v = rd_u8(&r);
-	sv_chk(&r, v == 0 || v == 1);
 	if (apply && !r.err)
-	    p_know[i] = (bool) v;
+	    p_know[i] = (bool) (v != 0);
     }
     for (i = 0; i < MAXRINGS; i++) {
 	int v = rd_u8(&r);
-	sv_chk(&r, v == 0 || v == 1);
 	if (apply && !r.err)
-	    r_know[i] = (bool) v;
+	    r_know[i] = (bool) (v != 0);
     }
     for (i = 0; i < MAXSTICKS; i++) {
 	int v = rd_u8(&r);
-	sv_chk(&r, v == 0 || v == 1);
 	if (apply && !r.err)
-	    ws_know[i] = (bool) v;
+	    ws_know[i] = (bool) (v != 0);
     }
 
     for (i = 0; i < MAXSCROLLS; i++)
@@ -1201,7 +1203,8 @@ static int sv_parse(const unsigned char *buf, int len, int apply)
 		int cattr = rd_u8(&r);
 		sv_chk(&r, sv_in(ccat, 0, PLAT_CAT_MAX - 1));
 		sv_chk(&r, (cattr & ~(PLAT_ATTR_REVERSE |
-				      PLAT_ATTR_BOLD)) == 0);
+				      PLAT_ATTR_BOLD |
+				      PLAT_ATTR_MAPFACE)) == 0);
 		if (apply && !r.err) {
 		    stdscr->cell[i][j].ch = (unsigned short) ch;
 		    stdscr->cell[i][j].cat = (unsigned char) ccat;

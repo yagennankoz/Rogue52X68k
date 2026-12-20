@@ -17,7 +17,7 @@ English README: [README.en.md](README.en.md) / ゲームマニュアル: [MANUAL
 
 | ファイル | 内容 |
 |---|---|
-| `ROGUE52.X` | 実行ファイル（195,288バイト、MD5 `ee35776d6fff4e7826f26af79c6b4b06`） |
+| `ROGUE52.X` | 実行ファイル（195,258バイト、MD5 `51375de257da3e13397458f0ef323b07`） |
 | `MESG_E.TXT` | 英語メッセージ定義 |
 | `MESG_J.TXT` | 日本語メッセージ定義（Shift_JIS） |
 | `COLOR.TXT` | 配色定義 |
