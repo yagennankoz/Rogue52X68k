@@ -28,10 +28,13 @@ runners()
 	if (!on(*tp, ISHELD) && on(*tp, ISRUN))
 	{
 	    dist = DISTANCE(tp->t_pos.y, tp->t_pos.x, hero.y, hero.x);
-	    /* A slime is sluggish (every other turn) unless it
-	     * is next to the hero, when it acts every turn. */
+	    /* A slime is sluggish (every other turn) while the
+	     * squared distance to the hero exceeds 3 -- that
+	     * is, from two cells away -- and acts every turn
+	     * while next to the hero (squared distance 1 or 2;
+	     * no two cells have squared distance 3). */
 	    if ((!on(*tp, ISSLOW)
-		 && !(on(*tp, ISSLIME) && dist > 2)) || tp->t_turn)
+		 && !(on(*tp, ISSLIME) && dist > 3)) || tp->t_turn)
 		do_chase(tp);
 	    if (on(*tp, ISHASTE))
 		do_chase(tp);

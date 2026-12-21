@@ -73,6 +73,27 @@ int opt_snapshot_changed(const struct opt_snapshot *snap);
  * (defaults kept, game continues). */
 int optfile_load(void);
 
+/* Parse command-line startup parameters: [--]key=value for
+ * any option (bare --key / --no-key for booleans), a bare
+ * number for the fixed seed, -h/--help for usage.  Call
+ * before the display comes up.  Returns 0 to run, 1 for
+ * help, -1 for a bad argument; usage is printed either
+ * way for the latter two.  The seed is reported through
+ * seed_out / have_seed_out. */
+int optfile_parse_args(int argc, char **argv,
+		       unsigned long *seed_out, int *have_seed_out);
+
+/* Apply the parsed command-line overrides over the loaded
+ * option-file values.  They hold for this process only and
+ * are kept out of optfile_save() write-backs unless the
+ * player changes the option in game. */
+void optfile_apply_cmdline(void);
+
+/* Non-zero if --score / -s / --ranking was given: show the
+ * ranking board for the wide/slime division in force and
+ * exit without starting a game. */
+int optfile_show_score(void);
+
 /* Write the current option values back to ROGUE52.OPT, preserving
  * comments / unknown lines / order.  Returns 0 on success, -1 on
  * failure (the previous file is left in place where possible). */

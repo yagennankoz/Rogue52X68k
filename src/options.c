@@ -428,17 +428,23 @@ WINDOW *win;
  *
  * Keys: printable ASCII and space insert at the cursor;
  * cursor left/right move by one character (a Shift_JIS pair
- * counts as one); BS erases left of the cursor; DEL (and
- * Ctrl-D) erases at the cursor; HOME/Ctrl-A and CLR/Ctrl-E
+ * counts as one); BS erases left of the cursor; DEL
+ * erases at the cursor; HOME/Ctrl-A and Ctrl-E
  * go to the start/end; Ctrl-U clears the whole line;
- * RETURN confirms;
- * ESC (or Ctrl-G) cancels.  A vertical caret bar is
+ * RETURN confirms; ESC cancels.  A vertical caret bar is
  * overlaid on the boundary between the characters at the
  * insertion point (plat_caret_show), so the cursor
  * position is visible even in mid-string and the string
- * itself does not shift.  Typed input is printable ASCII
- * and space, as before; a prefilled Shift_JIS value survives
- * partial edits because the buffer is copied verbatim.
+ * itself does not shift.  Typed input is printable ASCII,
+ * space, halfwidth kana, and full-width Shift_JIS pairs
+ * (delivered byte by byte through DOS console while a
+ * FEP or the keyboard's full-width mode is active; see
+ * plat_key_queue_wait).  A pair is inserted atomically and
+ * only if both bytes fit the MAXINP byte cap, so the
+ * buffer never holds half a character.  A prefilled
+ * Shift_JIS value likewise survives partial edits because
+ * the buffer is copied verbatim and cursor/BS/DEL move by
+ * whole characters.
  */
 #define MAXINP	50	/* max string to read from terminal or environment */
 
@@ -482,7 +488,7 @@ register int n;
  * edit_line:
  *	Edit buf (initial content, cursor at the end) at the
  *	window cursor position.  Returns NORM on RETURN, QUIT
- *	on ESC/Ctrl-G, MINUS on a leading '-' when minus_ok.
+ *	on ESC, MINUS on a leading '-' when minus_ok.
  *	buf holds the edited text either way; the caller
  *	decides whether to keep it.  *killedp (if non-NULL)
  *	is set when Ctrl-U was used.
@@ -523,15 +529,28 @@ int minus_ok, *killedp;
 	    /* caret bar on the character boundary at the
 	     * insertion point; the string does not shift */
 	    plat_caret_show(win, oy, cx);
+	    /* park the console cursor on the insertion point
+	     * too: a FEP echoes its unconfirmed string there,
+	     * and the game never moves that cursor itself, so
+	     * without this the preedit is drawn over the
+	     * start of the prompt (the home position) */
+	    plat_text_cursor(win, oy, cx);
 	}
 	c = readchar();
 	plat_caret_hide();
+	/* the FEP may have drawn its preedit / conversion
+	 * display over this row (and the next, if it wrapped)
+	 * outside the cell buffers; force both rows to be
+	 * repainted so no residue survives the redraw, on
+	 * the confirm/cancel paths as well as the next
+	 * editing iteration */
+	plat_invalidate_rows(oy, oy + 1);
 	if (c == '\n' || c == '\r')
 	{
 	    x68k_text_input(FALSE);
 	    return NORM;
 	}
-	if (c == '\033' || c == '\007')
+	if (c == '\033')
 	{
 	    x68k_text_input(FALSE);
 	    return QUIT;
@@ -587,7 +606,7 @@ int minus_ok, *killedp;
 	    }
 	    continue;
 	}
-	if (c == X68K_KEY_DEL || c == CTRL('D') || c == 0x7f)
+	if (c == X68K_KEY_DEL || c == 0x7f)
 	{			/* erase at the cursor */
 	    if (cur < len)
 	    {
@@ -622,7 +641,27 @@ int minus_ok, *killedp;
 	    len = cur = hl;
 	    continue;
 	}
-	if (len >= MAXINP || !(isprint(c) || c == ' '))
+	if (sjis_lead(c))
+	{
+	    /* full-width character: the trail byte is the
+	     * next queue byte; insert the pair atomically */
+	    int c2 = readchar();
+
+	    if (len + 2 > MAXINP ||
+		!((c2 >= 0x40 && c2 <= 0x7e) ||
+		  (c2 >= 0x80 && c2 <= 0xfc)))
+		addch(CTRL('G'));
+	    else
+	    {
+		memmove(buf + cur + 2, buf + cur, len - cur + 1);
+		buf[cur++] = c;
+		buf[cur++] = c2;
+		len += 2;
+	    }
+	}
+	else if (len >= MAXINP ||
+		 !(isprint(c) || c == ' ' ||
+		   (c >= 0xa1 && c <= 0xdf)))	/* halfwidth kana */
 	    addch(CTRL('G'));
 	else
 	{
@@ -820,7 +859,11 @@ register int len;
 	len = MAXINP;
     while (len--)
     {
-	if (isprint(*s2) || *s2 == ' ')
+	/* bytes >= 0x80 are Shift_JIS / halfwidth kana and
+	 * pass through; isprint() on a signed char would
+	 * drop most of them */
+	unsigned char uc = (unsigned char) *s2;
+	if (uc >= 0x80 || isprint(uc) || uc == ' ')
 	    *s1++ = *s2;
 	s2++;
     }

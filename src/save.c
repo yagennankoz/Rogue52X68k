@@ -42,10 +42,25 @@
  *     damage.  (Anti-cheat is therefore weaker than the original:
  *     a determined player can edit the file.  Wizard use still
  *     sets noscore, as in the original.)
- *   - whoami/fruit/file and the other options are not saved; they
- *     are owned by the option file.
- *     Restoring under a different name option therefore renames
- *     the character.
+ *   - The player name is saved (format version 2, appended at
+ *     the end of the payload): an explicit name is stored as the
+ *     string itself, while an unset name (playing under the
+ *     definition's default) is stored as unset, so a restored
+ *     game follows the definition in force at restore time,
+ *     language switches included, exactly as a fresh default
+ *     game would.  Restoring therefore resumes under the name
+ *     the game was saved with, whatever the name option says
+ *     now; the option file itself is not rewritten by a
+ *     restore.  The name option and the current game's name
+ *     are one value (editing it on the options screen renames
+ *     the character), so a later options write-back persists
+ *     the restored name, or drops the name line if the saved
+ *     name was unset.  Version 1 saves carry no name and keep
+ *     the old behaviour (the name option, or the definition
+ *     default when unset).
+ *   - fruit/file and the other options are not saved; they
+ *     are owned by the option file and the current values
+ *     apply to a restored game.
  *   - Generated names that depend on the message definition
  *     (potion colours, ring stones, stick materials, scroll names)
  *     are saved as the actual strings, so they keep the language
@@ -58,13 +73,25 @@
 #include <curses.h>
 #include <x68k/dos.h>
 #include "rogue.h"
+#include "optfile.h"
 
-#define SV_VERSION	1
+/* Version 2 appends the player name at the end of the
+ * payload; version 1 saves (no name) still load.  Bump
+ * only when the format changes. */
+#define SV_VERSION	2
 #define SV_HEADER_SIZE	16
 #define SV_MAX_FILE	262144
-#define SV_MAX_PACK	64
-#define SV_MAX_LVL	256
-#define SV_MAX_MONST	128
+/* List caps.  These must stay above anything play can
+ * produce: a pack can grow past its usual limit after a
+ * restore (see the inpack note in sv_parse), floor items
+ * and monsters are bounded only by the number of floor
+ * cells (wide mode has under 3000), and a greedy monster
+ * can collect every item dropped in its room.  The caps
+ * exist only to bound allocation from a damaged file,
+ * whose payload size already limits the object count. */
+#define SV_MAX_PACK	1024
+#define SV_MAX_LVL	4096
+#define SV_MAX_MONST	4096
 
 /* The header flags field records
  * the mode: bit 0 wide, bit 1 slime (the ranking
@@ -76,6 +103,7 @@
  * save.  The sv_* values below describe the save being
  * parsed. */
 static int sv_mode;
+static int sv_version = SV_VERSION;
 static int sv_nrooms = 9;
 static int sv_cols = 80;
 static int sv_rows = 24;
@@ -591,6 +619,18 @@ static void sv_serialise(struct sv_writer *w, struct sv_snapshot *snap)
 	    wr_u8(w, cell->cat);
 	    wr_u8(w, cell->attr);
 	}
+
+    /* Player name (version 2 trailer).  An explicit name is
+     * stored verbatim; an unset name (definition default)
+     * is stored as unset so the restored game follows the
+     * definition in force then. */
+    if (optfile_name_explicit()) {
+	wr_u8(w, 1);
+	wr_str(w, whoami);
+    } else {
+	wr_u8(w, 0);
+	wr_str(w, NULL);
+    }
 }
 
 static unsigned long sv_checksum(const unsigned char *buf, int len)
@@ -609,6 +649,8 @@ static unsigned long sv_checksum(const unsigned char *buf, int len)
 /* Pointers collected during the apply pass, for index resolution.
  * Counts are recorded in both passes for range validation. */
 static THING *sv_pack_ptrs[SV_MAX_PACK];
+static unsigned char sv_pack_types[SV_MAX_PACK];
+static long sv_inpack_saved;
 static THING *sv_lvl_ptrs[SV_MAX_LVL];
 static int sv_pack_count;
 static int sv_lvl_count;
@@ -625,10 +667,15 @@ static void rd_stats(struct sv_reader *r, struct stats *st, int apply)
     int maxhp = rd_i16(r);
 
     sv_chk(r, present);
-    sv_chk(r, sv_in(lvl, -10, 100));
-    sv_chk(r, sv_in(arm, -100, 100));
-    sv_chk(r, sv_in(hpt, -10000, 10000));
-    sv_chk(r, sv_in(maxhp, -100, 10000));
+    /* s_lvl/s_arm/s_maxhp are char, s_hpt is short.  Deep
+     * levels push monster values past +-100 and the char
+     * fields wrap (a monster's s_maxhp is roll(s_lvl, 8)
+     * truncated to char), so accept the full field width;
+     * anything narrower rejects legitimate saves. */
+    sv_chk(r, sv_in(lvl, -128, 127));
+    sv_chk(r, sv_in(arm, -128, 127));
+    sv_chk(r, sv_in(hpt, -32768, 32767));
+    sv_chk(r, sv_in(maxhp, -128, 127));
     if (apply && !r->err) {
 	st->s_str = (str_t) str;
 	st->s_exp = exp;
@@ -642,14 +689,35 @@ static void rd_stats(struct sv_reader *r, struct stats *st, int apply)
 
 static int sv_obj_type_ok(int type)
 {
+    /* MAGIC is a display-only pseudo type (magic
+     * detection); it never becomes a real object. */
     return type == POTION || type == SCROLL || type == FOOD ||
 	type == WEAPON || type == ARMOR || type == RING ||
-	type == STICK || type == GOLD || type == AMULET ||
-	type == MAGIC;
+	type == STICK || type == GOLD || type == AMULET;
+}
+
+/* o_which indexes a per-type table wherever the object is
+ * named or used, so it must stay inside that type's table.
+ * The bounds are the ones generation and wizard creation
+ * already enforce. */
+static int sv_obj_which_ok(int type, int which)
+{
+    switch (type) {
+    case POTION: return sv_in(which, 0, MAXPOTIONS - 1);
+    case SCROLL: return sv_in(which, 0, MAXSCROLLS - 1);
+    case FOOD:   return sv_in(which, 0, 1);
+    case WEAPON: return sv_in(which, 0, MAXWEAPONS - 1);
+    case ARMOR:  return sv_in(which, 0, MAXARMORS - 1);
+    case RING:   return sv_in(which, 0, MAXRINGS - 1);
+    case STICK:  return sv_in(which, 0, MAXSTICKS - 1);
+    case GOLD:
+    case AMULET: return which == 0;
+    default:     return 0;
+    }
 }
 
 /* Read one object.  In the apply pass returns the new THING. */
-static THING *rd_object(struct sv_reader *r, int apply)
+static THING *rd_object(struct sv_reader *r, int apply, int *type_out)
 {
     int type = rd_i8(r);
     coord pos;
@@ -672,16 +740,24 @@ static THING *rd_object(struct sv_reader *r, int apply)
     group = rd_i16(r);
 
     sv_chk(r, sv_obj_type_ok(type));
+    sv_chk(r, sv_obj_which_ok(type, which));
     sv_chk(r, sv_in(pos.x, 0, sv_cols - 1));
     sv_chk(r, sv_in(pos.y, 0, sv_rows - 1));
-    /* o_damage/o_hurldmg are NULL for food/armor/gold */
-    sv_chk(r, sv_in(count, -1000, 10000));
-    sv_chk(r, sv_in(which, -1, 100));
-    sv_chk(r, sv_in(hplus, -100, 100));
-    sv_chk(r, sv_in(dplus, -100, 100));
-    sv_chk(r, sv_in(ac, -10000, 10000));
-    sv_chk(r, sv_in(group, -100, 10000));
+    /* o_damage/o_hurldmg are NULL for food/armor/gold.
+     * o_count/o_hplus/o_dplus/o_group are char and o_ac is
+     * short: enchantment accumulates without limit, a
+     * gold pile's amount (o_ac) can be set to any short
+     * value by wizard creation, and o_group wraps through
+     * negative values as the group counter passes 127.
+     * Accept the full field widths. */
+    sv_chk(r, sv_in(count, -128, 127));
+    sv_chk(r, sv_in(hplus, -128, 127));
+    sv_chk(r, sv_in(dplus, -128, 127));
+    sv_chk(r, sv_in(ac, -32768, 32767));
+    sv_chk(r, sv_in(group, -128, 127));
 
+    if (type_out != NULL)
+	*type_out = type;
     if (apply && !r->err) {
 	obj = new_item();
 	if (obj == NULL)
@@ -708,7 +784,8 @@ static THING *rd_object(struct sv_reader *r, int apply)
  * items for index resolution.  *count_out receives the count in
  * both passes. */
 static THING *rd_obj_list(struct sv_reader *r, int apply, int maxn,
-			  THING **ptrs, int *count_out)
+			  THING **ptrs, int *count_out,
+			  unsigned char *types)
 {
     int n = rd_u16(r);
     int i;
@@ -720,7 +797,10 @@ static THING *rd_obj_list(struct sv_reader *r, int apply, int maxn,
     if (r->err)
 	return NULL;
     for (i = 0; i < n; i++) {
-	THING *obj = rd_object(r, apply);
+	int otype = 0;
+	THING *obj = rd_object(r, apply, &otype);
+	if (types != NULL && i < maxn)
+	    types[i] = (unsigned char) otype;
 	if (r->err)
 	    return head;
 	if (apply) {
@@ -781,19 +861,29 @@ static int sv_parse(const unsigned char *buf, int len, int apply)
 	int take_v = rd_i8(&r);
 	int has_huh = rd_str(&r, str, 127);
 
-	sv_chk(&r, sv_in(level_v, 1, 999));
-	sv_chk(&r, sv_in(max_level_v, 0, 999));
-	sv_chk(&r, sv_in(purse_v, 0, 100000000L));
-	sv_chk(&r, sv_in(food_v, -100000L, 1000000L));
-	sv_chk(&r, sv_in(hungry_v, 0, 10));
-	sv_chk(&r, sv_in(no_food_v, 0, 10000));
-	sv_chk(&r, sv_in(group_v, 0, 100000L));
-	sv_chk(&r, sv_in(inpack_v, 0, SV_MAX_PACK));
+	/* Validation must not be narrower than what play
+	 * can produce.  Descent has no depth cap, purse can
+	 * go negative (wizard-created gold of negative
+	 * amount, dropped and picked up) and grows without
+	 * limit, food_left grows without limit under
+	 * digestion rings, and the turn counters below
+	 * accumulate for as long as the game lasts, so
+	 * those carry no upper bound here.  inpack is not
+	 * checked at all: it is restored from the file
+	 * (clamped at apply time, below), and a pack that
+	 * grew through the restore path can legitimately
+	 * hold a value outside the usual range. */
+	sv_chk(&r, level_v >= 1);
+	sv_chk(&r, max_level_v >= 0);
+	sv_chk(&r, sv_in(hungry_v, 0, 3));
+	sv_chk(&r, no_food_v >= 0);
+	sv_chk(&r, group_v >= 0);
+	sv_inpack_saved = inpack_v;
 	sv_chk(&r, sv_in(ntraps_v, 0, 18));	/* wide cap */
-	sv_chk(&r, sv_in(no_move_v, 0, 100000L));
-	sv_chk(&r, sv_in(no_cmd_v, 0, 100000L));
-	sv_chk(&r, sv_in(fung_v, 0, 100000L));
-	sv_chk(&r, sv_in(quiet_v, 0, 100000L));
+	sv_chk(&r, no_move_v >= 0);
+	sv_chk(&r, no_cmd_v >= 0);
+	sv_chk(&r, fung_v >= 0);
+	sv_chk(&r, quiet_v >= 0);
 	sv_chk(&r, sv_in(mpos_v, 0, sv_cols));
 	sv_chk(&r, sv_in(rollwand_v, 0, 1000));
 	sv_chk(&r, genocide_v == 0 || genocide_v == 1);
@@ -810,7 +900,6 @@ static int sv_parse(const unsigned char *buf, int len, int apply)
 	    hungry_state = (int) hungry_v;
 	    no_food = (int) no_food_v;
 	    group = (int) group_v;
-	    inpack = (int) inpack_v;
 	    ntraps = (int) ntraps_v;
 	    no_move = (int) no_move_v;
 	    no_command = (int) no_cmd_v;
@@ -885,6 +974,18 @@ static int sv_parse(const unsigned char *buf, int len, int apply)
 	memset(_pnum, 0, MAXLINES * MAXCOLS);
     }
     rd_bytes(&r, apply ? _level : NULL, MAXLINES * MAXCOLS);
+    /* _flags trap bits hold a trap type (0..NTRAPS-1) and
+     * _pnum holds a passage number (< MAXPASS); both are
+     * used as table indices, so check the raw bytes in
+     * the validation pass before they are copied. */
+    if (!r.err && r.pos + 2 * MAXLINES * MAXCOLS <= r.len) {
+	int k;
+	for (k = 0; k < MAXLINES * MAXCOLS; k++) {
+	    sv_chk(&r, (r.buf[r.pos + k] & F_TMASK) < NTRAPS);
+	    sv_chk(&r, r.buf[r.pos + MAXLINES * MAXCOLS + k]
+		   < MAXPASS);
+	}
+    }
     rd_bytes(&r, apply ? _flags : NULL, MAXLINES * MAXCOLS);
     rd_bytes(&r, apply ? _pnum : NULL, MAXLINES * MAXCOLS);
 
@@ -963,7 +1064,12 @@ static int sv_parse(const unsigned char *buf, int len, int apply)
 	    }
 	for (i = 0; i < MAXRINGS; i++) {
 	    int v = rd_i16(&r);
-	    sv_chk(&r, sv_in(v, -10000, 10000));
+	    /* mi_worth is reset to its base value before
+	     * every game, but accept the full field width
+	     * so saves written by older versions, where it
+	     * accumulated a stone value per game, still
+	     * load. */
+	    sv_chk(&r, sv_in(v, -32768, 32767));
 	    if (apply && !r.err)
 		r_magic[i].mi_worth = (short) v;
 	}
@@ -1027,22 +1133,27 @@ static int sv_parse(const unsigned char *buf, int len, int apply)
 	    ws_know[i] = (bool) (v != 0);
     }
 
+    /* Guesses: typed input is capped at 50 bytes, but
+     * confirming an empty naming prompt keeps the stale
+     * contents of the formatting buffer, which can hold a
+     * longer item name.  Accept up to the buffer size. */
     for (i = 0; i < MAXSCROLLS; i++)
-	if (rd_str(&r, str, 80) && apply && !r.err)
+	if (rd_str(&r, str, 127) && apply && !r.err)
 	    s_guess[i] = sv_strdup(str);
     for (i = 0; i < MAXPOTIONS; i++)
-	if (rd_str(&r, str, 80) && apply && !r.err)
+	if (rd_str(&r, str, 127) && apply && !r.err)
 	    p_guess[i] = sv_strdup(str);
     for (i = 0; i < MAXRINGS; i++)
-	if (rd_str(&r, str, 80) && apply && !r.err)
+	if (rd_str(&r, str, 127) && apply && !r.err)
 	    r_guess[i] = sv_strdup(str);
     for (i = 0; i < MAXSTICKS; i++)
-	if (rd_str(&r, str, 80) && apply && !r.err)
+	if (rd_str(&r, str, 127) && apply && !r.err)
 	    ws_guess[i] = sv_strdup(str);
 
     {
 	THING *head = rd_obj_list(&r, apply, SV_MAX_PACK,
-				  sv_pack_ptrs, &sv_pack_count);
+				  sv_pack_ptrs, &sv_pack_count,
+				  sv_pack_types);
 	int cur_idx[4];
 	/* Fixed pack letters, one byte per pack
 	 * object in list order.  Nonzero letters must be unique
@@ -1071,6 +1182,29 @@ static int sv_parse(const unsigned char *buf, int len, int apply)
 	    cur_idx[i] = rd_i16(&r);
 	    sv_chk(&r, sv_in(cur_idx[i], -1, sv_pack_count - 1));
 	}
+	/* Equipment slots must name distinct pack objects
+	 * of the matching type, as wear/wield/ring code
+	 * guarantees; anything else leaves a slot pointing
+	 * at an object that drop/merge can free under it.
+	 * The wielded slot (a == 1) is the exception:
+	 * wield() refuses only armor, so a staff, potion,
+	 * scroll, food or unworn ring can be held. */
+	{
+	    static const unsigned char want[4] =
+		{ ARMOR, WEAPON, RING, RING };
+	    int a, b;
+	    for (a = 0; a < 4; a++) {
+		if (cur_idx[a] < 0 ||
+		    cur_idx[a] >= sv_pack_count)
+		    continue;
+		if (a == 1)
+		    sv_chk(&r, sv_pack_types[cur_idx[a]] != ARMOR);
+		else
+		    sv_chk(&r, sv_pack_types[cur_idx[a]] == want[a]);
+		for (b = a + 1; b < 4; b++)
+		    sv_chk(&r, cur_idx[a] != cur_idx[b]);
+	    }
+	}
 	if (apply && !r.err) {
 	    int n = 0;
 	    THING *tp;
@@ -1079,10 +1213,17 @@ static int sv_parse(const unsigned char *buf, int len, int apply)
 	    cur_weapon = cur_idx[1] >= 0 ? sv_pack_ptrs[cur_idx[1]] : NULL;
 	    cur_ring[LEFT] = cur_idx[2] >= 0 ? sv_pack_ptrs[cur_idx[2]] : NULL;
 	    cur_ring[RIGHT] = cur_idx[3] >= 0 ? sv_pack_ptrs[cur_idx[3]] : NULL;
-	    /* inpack is rebuilt by reachability */
+	    /* inpack counts merged stack units as well as
+	     * objects, so it cannot be rebuilt from the
+	     * list alone: rebuilding it as the object count
+	     * makes later split-drops drive it negative and
+	     * eventually bypasses the pack-full check.
+	     * Restore the saved value, clamped to at least
+	     * the object count. */
 	    for (tp = pack; tp != NULL; tp = next(tp))
 		n++;
-	    inpack = n;
+	    inpack = sv_inpack_saved > n
+		? (int) sv_inpack_saved : n;
 	    /* Rebuild letter occupancy from the restored
 	     * letters. */
 	    pack_ch_rebuild();
@@ -1091,7 +1232,7 @@ static int sv_parse(const unsigned char *buf, int len, int apply)
 
     {
 	THING *head = rd_obj_list(&r, apply, SV_MAX_LVL,
-				  sv_lvl_ptrs, &sv_lvl_count);
+				  sv_lvl_ptrs, &sv_lvl_count, NULL);
 	if (apply && !r.err)
 	    lvl_obj = head;
     }
@@ -1116,7 +1257,7 @@ static int sv_parse(const unsigned char *buf, int len, int apply)
 	    flags = rd_i16(&r);
 	    rd_stats(&r, &st, apply);
 	    room_idx = rd_i16(&r);
-	    mpack = rd_obj_list(&r, apply, SV_MAX_PACK, NULL, NULL);
+	    mpack = rd_obj_list(&r, apply, SV_MAX_PACK, NULL, NULL, NULL);
 
 	    sv_chk(&r, sv_in(pos.x, 0, sv_cols - 1));
 	    sv_chk(&r, sv_in(pos.y, 0, sv_rows - 1));
@@ -1179,7 +1320,9 @@ static int sv_parse(const unsigned char *buf, int len, int apply)
 	    sv_chk(&r, sv_in(func, -1, x68k_daemon_nfuncs() - 1));
 	    sv_chk(&r, type == 0 ? func == -1 : func >= 0);
 	    sv_chk(&r, sv_in(arg, -100, 100));
-	    sv_chk(&r, sv_in(time, -1, 10000));
+	    /* time has no upper bound: lengthen() adds to a
+	     * running fuse on every repeated confusion, and
+	     * an emptied slot keeps its stale value. */
 	    if (apply && !r.err)
 		x68k_daemon_set(i, type, func, arg, time);
 	}
@@ -1218,6 +1361,31 @@ static int sv_parse(const unsigned char *buf, int len, int apply)
 	    stdscr->attr = attr;
 	    plat_set_auto_map_cat(auto_cat);
 	    plat_invalidate();
+	}
+    }
+
+    /* Player name trailer (version 2; version 1 saves end
+     * at the canvas and keep the name option / default).
+     * whoami holds MAXSTR bytes, so an explicit name is at
+     * most MAXSTR-1 bytes; an empty explicit string cannot
+     * be produced by play (clearing unsets instead) but is
+     * accepted and treated as unset rather than letting an
+     * empty name reach the tombstone. */
+    if (sv_version >= 2) {
+	int explicit = rd_u8(&r);
+	int present = rd_str(&r, str, MAXSTR - 1);
+	sv_chk(&r, explicit == 0 || explicit == 1);
+	sv_chk(&r, explicit ? present : !present);
+	if (apply && !r.err) {
+	    if (explicit && str[0] != '\0') {
+		strcpy(whoami, str);
+		optfile_name_mark_explicit();
+	    } else {
+		/* unset: main() substitutes the current
+		 * definition's default name */
+		whoami[0] = '\0';
+		optfile_name_clear_explicit();
+	    }
 	}
     }
 
@@ -1473,11 +1641,12 @@ int x68k_save_offer(void)
 	((unsigned long) buf[13] << 8) |
 	((unsigned long) buf[14] << 16) |
 	((unsigned long) buf[15] << 24);
-    if (version != SV_VERSION ||
+    if (version < 1 || version > SV_VERSION ||
 	payload_len != (unsigned long) (len - SV_HEADER_SIZE)) {
 	free(buf);
 	goto damaged;
     }
+    sv_version = version;
     payload = buf + SV_HEADER_SIZE;
     /* Mode from the header.
      * The offer prompt itself is shown in the option's

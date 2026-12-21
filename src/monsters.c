@@ -40,8 +40,46 @@ bool wander;
 {
     register int d;
     register char *mons;
+    register char c;
 
     mons = wander ? wand_mons : lvl_mons;
+    if (slime_mode && lvl_mons[3] == 'S')
+    {
+	/*
+	 * PC Rogue slime appearance: levels 2-11 only, most
+	 * common on levels 6-7 (about 19% of picks, about
+	 * 17-18% for wanderers).  The snake's slot in the
+	 * table above would put it on levels 1-9 instead, so
+	 * in slime mode the slime is drawn first with the
+	 * per-level weight below and the remaining picks fall
+	 * through to the usual table with 'S' excluded; the
+	 * other monsters keep their relative proportions.
+	 * The weights between the ends are a smooth ramp to
+	 * the stated peak.  Genocide of 'S' (lvl_mons[3]
+	 * blanked) disables the draw entirely.
+	 */
+	static char slime_pct[12] = {
+	    0, 0, 6, 9, 12, 15, 19, 19, 15, 12, 9, 6
+	};
+	static char slime_wand_pct[12] = {
+	    0, 0, 5, 8, 11, 14, 17, 18, 14, 11, 8, 5
+	};
+
+	if (level >= 2 && level <= 11
+	    && rnd(100) < (wander ? slime_wand_pct[level]
+				  : slime_pct[level]))
+	    return 'S';
+	do
+	{
+	    d = level + (rnd(10) - 5);
+	    if (d < 1)
+		d = rnd(5) + 1;
+	    if (d > 26)
+		d = rnd(5) + 22;
+	    c = mons[--d];
+	} while (c == ' ' || c == 'S');
+	return c;
+    }
     do
     {
 	d = level + (rnd(10) - 5);
@@ -166,30 +204,30 @@ register char ch;
 /*
  * slime_split:
  *	A slime divides: a new slime appears on a free cell next
- *	to it (chosen at random among the candidates), at full
- *	hit points for a new slime; the parent is unchanged.
- *	If the parent is boxed in, an adjacent slime that has not
- *	tried yet in this division is asked to divide instead,
- *	so a crowd of slimes can still grow at its edge.
- *	Behaviour follows PC Rogue; this implementation is
- *	original to this port.
+ *	to it (chosen uniformly among the candidates, scare
+ *	monster scroll cells excluded), freshly generated at
+ *	full hit points with the usual experience for its hit
+ *	points; the parent is unchanged.  If the parent is
+ *	boxed in with no free neighbouring cell, the division
+ *	simply fails: in PC Rogue the search of a neighbouring
+ *	slime's surroundings exists but its result is never
+ *	used, so a boxed-in slime does not divide through its
+ *	neighbours.  That behaviour is reproduced here on
+ *	purpose -- fighting in a corridor, where free cells
+ *	are few, keeps division in check.  Running out of
+ *	memory for the child also fails silently, with no
+ *	message.  Behaviour follows PC Rogue; this
+ *	implementation is original to this port.
  */
-static THING *split_tried[64];
-static int split_ntried;
-
-static int
-slime_try(parent)
+slime_split(parent)
 register THING *parent;
 {
-    register int y, x, i, count;
+    register int y, x, count;
     coord cand[8];
     register THING *tp;
+    register THING *obj;
+    register coord *cp;
 
-    for (i = 0; i < split_ntried; i++)
-	if (split_tried[i] == parent)
-	    return FALSE;
-    if (split_ntried < 64)
-	split_tried[split_ntried++] = parent;
     count = 0;
     for (y = parent->t_pos.y - 1; y <= parent->t_pos.y + 1; y++)
 	for (x = parent->t_pos.x - 1; x <= parent->t_pos.x + 1; x++)
@@ -204,57 +242,46 @@ register THING *parent;
 		continue;
 	    if (!step_ok(winat(y, x)))
 		continue;
-	    if (chat(y, x) == S_SCARE)
+	    if (chat(y, x) == SCROLL
+		&& (obj = find_obj(y, x)) != NULL
+		&& obj->o_which == S_SCARE)
 		continue;
 	    cand[count].y = y;
 	    cand[count].x = x;
 	    count++;
 	}
-    if (count > 0)
+    if (count == 0)
+	return;
+    cp = &cand[rnd(count)];
+    /*
+     * Allocate directly instead of new_item(): on failure
+     * the division is abandoned with no message, whereas
+     * new_item() reports the failure (and then dereferences
+     * the null pointer).
+     */
+    if ((tp = calloc(1, sizeof *tp)) == NULL)
+	return;
+    total++;
+    tp->l_next = tp->l_prev = NULL;
     {
-	register coord *cp = &cand[rnd(count)];
-
-	tp = new_item();
-	{
-	    /* The child is a slime even if the parent came
-	     * from a save whose recorded mode is not slime. */
-	    register int save_mode = slime_mode;
-	    slime_mode = 1;
-	    new_monster(tp, 'S', cp);
-	    slime_mode = save_mode;
-	}
-	tp->t_flags |= (ISSLIME | ISRUN | ISMEAN);
-	/* new_monster() leaves t_dest NULL (a fresh monster is
-	 * not running yet and wake_monster()/runto() set the
-	 * destination later); a split child runs at once, so
-	 * it needs a destination now or do_chase() dereferences
-	 * NULL through roomin(). */
-	tp->t_dest = &hero;
-	tp->t_oldch = mvinch(cp->y, cp->x);
-	if (cansee(cp->y, cp->x))
-	    mvaddch(cp->y, cp->x, 'S');
-	return TRUE;
+	/* The child is a slime even if the parent came
+	 * from a save whose recorded mode is not slime. */
+	register int save_mode = slime_mode;
+	slime_mode = 1;
+	new_monster(tp, 'S', cp);
+	slime_mode = save_mode;
     }
-    /* Boxed in: pass the division to a neighbouring slime. */
-    for (y = parent->t_pos.y - 1; y <= parent->t_pos.y + 1; y++)
-	for (x = parent->t_pos.x - 1; x <= parent->t_pos.x + 1; x++)
-	{
-	    if (y < 1 || y >= LINES - 1 || x < 0 || x >= COLS)
-		continue;
-	    tp = moat(y, x);
-	    if (tp != NULL && tp->t_type == 'S' && on(*tp, ISSLIME)
-		&& slime_try(tp))
-		return TRUE;
-	}
-    return FALSE;
-}
-
-slime_split(parent)
-register THING *parent;
-{
-    split_ntried = 0;
-    if (slime_try(parent))
-	msg(MESG(953));
+    tp->t_flags |= (ISSLIME | ISRUN | ISMEAN);
+    /* new_monster() leaves t_dest NULL (a fresh monster is
+     * not running yet and wake_monster()/runto() set the
+     * destination later); a split child runs at once, so
+     * it needs a destination now or do_chase() dereferences
+     * NULL through roomin(). */
+    tp->t_dest = &hero;
+    tp->t_oldch = mvinch(cp->y, cp->x);
+    if (cansee(cp->y, cp->x))
+	mvaddch(cp->y, cp->x, 'S');
+    msg(MESG(953));
 }
 
 /*

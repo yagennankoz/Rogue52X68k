@@ -11,7 +11,7 @@ You are an adventurer entering the Dungeons of Doom. Deep below lies the **Amule
 - Each level of the dungeon is generated at random. Go down the staircase (`%`) to descend. The amulet is placed on level 26 and on every level below that, one per level, for as long as you do not already carry it.
 - Once you hold the amulet you may climb stairs upward (`<`). Climbing from level 1 takes you out of the dungeon and wins the game.
 - If your hit points reach zero you die, and the game is over. Saving is only a way to stop and resume later; there is no going back after death (see "Saving and restoring").
-- At startup you are asked `Your name: `, or `Your name (rogue): ` with your stored name shown in parentheses. Press RETURN to accept the name shown; type a name to use a different one. A name you type is remembered as the `name` option, so it is offered again next time, and it is the name carved on the tombstone and entered in the ranking. If no name is stored and you press RETURN without typing, you play under the message definition's default name ("rogue" in English), but that name is not stored and you are asked again next time. Erasing `name` completely on the options screen and pressing RETURN unsets it and removes its line from `ROGUE52.OPT`. If a saved game is restored, you are not asked for a name (with no stored name, the definition's default is used).
+- At startup you are asked `Your name: `, or `Your name (rogue): ` with your stored name shown in parentheses. Press RETURN to accept the name shown; type a name to use a different one. A name you type is remembered as the `name` option, so it is offered again next time, and it is the name carved on the tombstone and entered in the ranking. If no name is stored and you press RETURN without typing, you play under the message definition's default name ("rogue" in English), but that name is not stored and you are asked again next time. Erasing `name` completely on the options screen and pressing RETURN unsets it and removes its line from `ROGUE52.OPT`. If a saved game is restored, you are not asked for a name: the name recorded in the save is used (a game started under the definition's default name records "unset", so it resumes under the default name of the definition in force at restore time; see "Saving and restoring"). Full-width (Shift_JIS) characters and halfwidth kana can be typed in name entry, call naming, and string options, via a FEP, full-width input mode, or kana mode; BS, DEL, and cursor movement work one full-width character at a time.
 
 You start with 12 hit points (12/12), strength 16, and experience level 1. Your pack holds a +1/+1 mace already in hand (item letter `a`), a +1/+0 short bow (`b`), 25 to 39 arrows (`c`), ring mail of armour class 6 already worn (`d`), and one ration of food (`e`).
 
@@ -23,6 +23,25 @@ Put `ROGUE52.X` and the definition files (`MESG_E.TXT`, `MESG_J.TXT`, `COLOR.TXT
 - After you enter your name, `Hello <name>, welcome to the dungeon of doom...` is shown while the first level is generated; a similar message appears while later levels are generated. Keys pressed during generation are not accepted.
 - When a game ends - by death, victory, or quitting - the ranking is shown. There, SPACE starts a new game and ESC exits the program back to Human68k.
 - Giving a number as a command-line argument fixes the random seed for the first game. A fixed-seed game is not entered in the ranking.
+
+### Command-line options
+
+Every option can also be given on the command line: `ROGUE52 [options] [seed]`. Option names are the same keys as in `ROGUE52.OPT` (case-insensitive).
+
+```
+ROGUE52 --name=alice --wide --mesg=MESG_J.TXT
+ROGUE52 terse=on askme=off fruit=apple
+ROGUE52 --no-wide 12345
+ROGUE52 --score --wide
+```
+
+- Boolean options (`terse`, `slime`, `jump`, `step`, `askme`, `passgo`, `mono`, `wide`) can be given bare (`--wide` means on, `--no-wide` means off) or with a value (`wide=true`; values are `true`/`false`, `yes`/`no`, `on`/`off`, `t`/`f`, `1`/`0`).
+- String options (`name`, `fruit`, `file`, `mesg`, `color`) take the `name=alice` form. An empty value (`--name=`) unsets the option for this run, restoring the default name or file name.
+- Leading `--` or `-` is optional. If an option is given more than once, the last one wins.
+- **Command-line options override `ROGUE52.OPT` but are not written back to it**; they apply to this run only. Changing such an option on the options screen saves the change to the OPT file as usual.
+- Giving `wide` or `slime` starts the game in that mode with no restart question. A restored save still resumes in the mode recorded in the save; the command-line mode applies from the next new game.
+- A bare number is a fixed seed (unscored). `-h` / `--help` prints usage and exits. An invalid argument (unknown option, bad value) prints an error and exits.
+- `--score` (also `-s` / `--ranking`) shows the ranking board only, without starting a game; press SPACE to exit. The division shown follows the `wide` / `slime` settings in force (the options file combined with command-line options): if wide is on in the options file, plain `--score` shows the wide board, and `--score --no-wide --no-slime` shows the normal one. `mesg` / `color` / `mono` also affect the display. Combining it with a fixed seed is an error. A division with no score file shows the heading only.
 
 ## The screen
 
@@ -155,7 +174,7 @@ An unrecognised key gives `Illegal command`.
 
 - Item commands ask, for example, `which object do you want to quaff? (* for list): `. Type the item's letter to choose it directly, or press `*` to open a list of the relevant items and select from the list by letter - the selection takes effect immediately, without returning to the prompt. The foot of the list shows `-- letter: use it, ESC: cancel --`. Only items of the relevant kind are listed (drop and identify list everything). If the list runs over one screen, SPACE or another non-letter key moves to the next page; on the last page a non-letter key returns to the prompt, and `*` goes back to the first page. ESC cancels. Prompts do not filter by what you actually carry. If you press `q` with no potion in your pack, the prompt still appears, and choosing the wrong kind of object is refused in words: `Yuk! Why would you want to drink that?` for drinking, `There is nothing on it to read` for reading, `It would be difficult to wrap that around a finger` for rings.
 - Typing a letter you do not carry gives `'x' is not a valid item` and asks again. Where a direction is asked for, any movement key, tenkey key, or cursor key answers; `.` (or tenkey `5`) means "on the spot".
-- In name entry and similar text input, a vertical caret bar between characters marks the insertion point and the left/right cursor keys move it for mid-line insertion; BS deletes left of the cursor and DEL deletes at the cursor. HOME/Ctrl-A and CLR/Ctrl-E go to the start/end of the line, and Ctrl-U clears it.
+- In name entry and similar text input, a vertical caret bar between characters marks the insertion point and the left/right cursor keys move it for mid-line insertion; BS deletes left of the cursor and DEL deletes at the cursor. HOME/Ctrl-A and Ctrl-E go to the start/end of the line, and Ctrl-U clears it.
 
 ## Items
 
@@ -314,7 +333,7 @@ Zapping a stick with no charges left shows `nothing happens`, whatever its kind;
 
 ### Throwing
 
-`t` asks for a direction, then the item. A thrown object that hits a monster has its effect or does its damage; one that misses lands on the floor, and vanishes if there is nowhere for it to land. Equipped items can be thrown and come off automatically, unless cursed. Potions can be thrown at monsters, with effects depending on the kind.
+`t` asks for a direction, then the item. A thrown object that hits a monster is resolved with its weapon damage; one that misses lands on the floor, and vanishes if there is nowhere for it to land. Equipped items can be thrown and come off automatically, unless cursed. Throwing a potion at a monster has no potion effect (its damage is basically 0, apart from any strength bonus); on a miss it lands unbroken and can be picked up again.
 
 ### Pack limit
 
@@ -356,7 +375,7 @@ A monster's letter tells its kind, from `A` giant ant to `Z` zombie, in alphabet
 | Q | quillimp | 10-19 | 3 | 2 | 1d2/1d2/1d4 | 32 | 30% |
 | R | rust-beetle | 9-18 | 5 | 2 | none | 20 | 0% |
 | S | snake | 1-9 | 1 | 5 | 1d3 | 2 | 0% |
-| S | slime (with the `slime` option on) | 1-9 | 2 | 8 | 1d3 | 1 | 0% |
+| S | slime (with the `slime` option on) | 2-11 | 2 | 8 | 1d3 | 1 | 0% |
 | T | troll | 13-22 | 6 | 4 | 1d8/1d8/2d6 | 120 | 50% |
 | U | ur-vile | 18- | 8 | 2 | 3d4/3d4/2d5 | 200 | 40% |
 | V | vampire | 20- | 8 | 1 | 1d10 | 350 | 20% |
@@ -372,7 +391,7 @@ A monster's letter tells its kind, from `A` giant ant to `Z` zombie, in alphabet
 - **Flytrap**: does not move, but if its attack hits while you stand beside it, you are held fast, and each further hit does more damage than the last. Killing it frees you. It cannot hold you while you levitate. **Incorpreaper**: invisible. A potion or ring of see invisible reveals it. It wanders erratically, like a bat.
 - **Leprechaun**: a hit steals some of your gold and it vanishes (`your purse feels lighter`). The amount grows with depth, and bad luck can make it much larger. **Mockling**: disguised as an item, sitting still in the shape of a scroll, ring, or the like. Attacking it reveals it (`wait! That's a mockling!`), and that first blow always misses. A potion of monster detection or a scroll of aggravate monsters also strips the disguise.
 - **Nymph**: a hit steals one unequipped magic item and she vanishes (`she stole a scroll of identify!`). **Orc**: if a pile of gold lies in the same room, it goes for the gold before coming for you.
-- **Rust-beetle**: its touch does no damage to you, but each hit rusts the armour you wear, worsening its class by 1. Leather armor does not rust, and a ring of maintain armor stops rust entirely (`The rust vanishes instantly`). **Slime** (S, with the `slime` option on): the PC Rogue (Epyx) monster in the snake's place. It acts only every other turn unless it is next to you, when it attacks every turn. When your attack misses it, it divides with 74% probability: a fresh slime at full hit points appears on a free neighbouring cell, and the parent keeps its hit points. If it is boxed in, a neighbouring slime may divide instead. The more you miss, the more there are -- hit surely and finish it quickly, or run. **Troll** and **vampire**: regenerate, recovering hit points every turn.
+- **Rust-beetle**: its touch does no damage to you, but each hit rusts the armour you wear, worsening its class by 1. Leather armor does not rust, and a ring of maintain armor stops rust entirely (`The rust vanishes instantly`). **Slime** (S, with the `slime` option on): the PC Rogue (Epyx) monster in the snake's place, found on levels 2-11 (most often on levels 6-7, about 19% of monster picks). It acts only every other turn while it is two or more cells away, but attacks every turn once it is next to you. When your attack misses it, in melee or thrown, it divides with 74% probability: a fresh slime with newly rolled hit points (2d8) appears on a free neighbouring cell, the parent keeps its hit points, and the child can divide in turn. It is worth 1 + maximum hit points / 6 (rounded down), 1-3 experience points, with no reduction for dividing. With no free neighbouring cell it cannot divide, so fighting in a corridor keeps division in check; being half-speed, it can also simply be outwalked. The more you miss, the more there are -- hit surely and finish it quickly, or run. **Troll** and **vampire**: regenerate, recovering hit points every turn.
 - **Ur-vile**: meeting its gaze as it comes into sight may confuse you for about 20-40 turns (`the ur-vile's gaze has confused you`). **Vampire**: a hit has a 30% chance of draining your life (`you suddenly feel weaker`): maximum hit points fall by 1-5, and current hit points by the same amount.
 - **Wraith**: a hit has a 15% chance of draining an experience level, and maximum hit points fall by 1-10 as well. Drained with no experience left, you die.
 
@@ -439,7 +458,7 @@ Hit points also return on their own during quiet turns away from combat. The int
 
 ## Options (`o`)
 
-Press `o` for the options screen. Each item is lettered; pressing its letter toggles a yes/no item in place, or opens a text edit for a string item showing its current value, with a vertical caret bar between characters at the insertion point (cursor keys move, typing inserts at the cursor, BS deletes left of the cursor, DEL deletes at the cursor, HOME/Ctrl-A and CLR/Ctrl-E go to the start/end, Ctrl-U clears, RETURN confirms, ESC cancels). SPACE or ESC leaves the screen. Changes take effect in the current game at once, and all thirteen settings persist in `ROGUE52.OPT`, so they are in force again at the next startup. An existing `ROGUE52.OPT` takes precedence over the defaults below.
+Press `o` for the options screen. Each item is lettered; pressing its letter toggles a yes/no item in place, or opens a text edit for a string item showing its current value, with a vertical caret bar between characters at the insertion point (cursor keys move, typing inserts at the cursor, BS deletes left of the cursor, DEL deletes at the cursor, HOME/Ctrl-A and Ctrl-E go to the start/end, Ctrl-U clears, RETURN confirms, ESC cancels; full-width characters and halfwidth kana can be typed, and editing moves one full-width character at a time). SPACE or ESC leaves the screen. Changes take effect in the current game at once, and all thirteen settings persist in `ROGUE52.OPT`, so they are in force again at the next startup. An existing `ROGUE52.OPT` takes precedence over the defaults below.
 
 | Option | Meaning | Default |
 |---|---|---|
@@ -497,6 +516,7 @@ passage = 13
 
 - `S` asks `save game? `; answer `y` to save. The game is written to the file named by the `file` option (`rogue.sav` by default) and the program exits. Cancelling with `n` or ESC, or a failed save, returns you to the game. At the next startup, if a save file exists, you are asked `Restore your last game? `. Answering `y` resumes where you left off, item letters and all. A restored save is deleted: **saves are single-use**, so dying after a restore cannot return you to the save. Declining the offer keeps the save file, and you will be asked again next time.
 - If the save file is damaged, `Sorry, the saved game is damaged.` is shown and a new game starts; the damaged file is kept. A game restores in the mode it was saved in (normal / wide / slime / wide+slime), whatever the `wide` and `slime` options currently say, and its score goes to that mode's ranking.
+- **The player name is recorded in the save.** An explicitly chosen name is stored as-is and resumes regardless of the `name` option in `ROGUE52.OPT`; the tombstone and ranking use it too. A game started under the definition's default name records "unset" instead, so it resumes under the default name of the definition in force at restore time (switching language before restoring gives that language's default name). Restoring does not rewrite `ROGUE52.OPT`, but saving options afterwards writes the current game's name (or no `name` line, if unset) to it. Saves from older versions, which record no name, still load and resume under the OPT `name` (or the definition default) as before.
 
 ## Death, victory, quitting, and the ranking
 
@@ -552,4 +572,4 @@ F10 toggles wizard mode; there is no password. Entering it announces itself and 
 - Item letters are fixed per item and preserved across saving and restoring, and `*` in an item prompt selects directly from the list. The original reassigned letters as the pack changed and only displayed the list.
 - The options screen is a lettered list; all thirteen options persist in `ROGUE52.OPT`. The `askme` and `passgo` defaults are on, where the original had them off; a saved setting overrides the default.
 - The nine renamed monsters (evil eye, flytrap, incorpreaper, mockling, primewyrm, quillimp, rust-beetle, ur-vile, xenophage) differ in name only.
-- Input polls the key matrix and there is no typeahead: a very short tap during processing, or fast pasting, can be dropped. Press keys deliberately, and hold a key briefly if a tap seems to have been missed.
+- Input polls the key matrix and there is no typeahead: a very short tap during processing, or fast pasting, can be dropped. Press keys deliberately, and hold a key briefly if a tap seems to have been missed. Text input (name, call naming, string options) is the exception: it reads the key queue, so full-width characters, halfwidth kana, and FEP conversion results are accepted there.

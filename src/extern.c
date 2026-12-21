@@ -34,7 +34,7 @@ bool terse = FALSE;			/* True if we should be short */
 bool wizard = FALSE;			/* True if allows wizard commands */
 
 char take;				/* Thing the rogue is taking */
-char prbuf[MAXSTR];			/* Buffer for sprintfs */
+char prbuf[256];			/* Buffer for sprintfs (plat_sprintf cap) */
 char outbuf[BUFSIZ];			/* Output buffer for stdout */
 char runch;				/* Direction player is running */
 char *s_names[MAXSCROLLS];		/* Names of the scrolls */
@@ -152,8 +152,11 @@ struct room passages[MAXPASS];		/* One for each passage;
 #define ___ 1
 #define XX 10
 /* fungi damage string is rewritten in place (fight.c/wizard.c),
- * so it must not point at a string literal */
-static char fungi_dmg[] = "%%%d0";
+ * so it must not point at a string literal.  The buffer is
+ * sized for the longest damage string a save can carry
+ * (31 bytes, checked in save.c), so restoring one cannot
+ * overflow it, and "%dd1" with a large fung_hit fits too. */
+static char fungi_dmg[32] = "%%%d0";
 
 struct monster monsters[26] =
 {

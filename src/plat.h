@@ -176,6 +176,23 @@ void plat_cell_mapface(WINDOW *win, int y, int x);
  * residue behind a redraw. */
 void plat_caret_show(WINDOW *win, int y, int x);
 void plat_caret_hide(void);
+/* Move the DOS/IOCS console cursor to a cell of the game
+ * screen.  The game draws with B_PUTMES / TVRAM and never
+ * moves the console cursor, so it stays wherever startup
+ * left it (the home position); a resident FEP echoes its
+ * unconfirmed (preedit) string at the console cursor, not
+ * at the game's caret, so string editing must park the
+ * console cursor on the insertion point before waiting for
+ * input or the preedit overwrites the prompt.  The cursor
+ * itself stays hidden; the FEP draws its own block. */
+void plat_text_cursor(WINDOW *win, int y, int x);
+/* Forget the physical shadow of rows y0..y1 so the next
+ * refresh repaints them whole.  Used after string-editing
+ * input: a FEP's preedit / conversion display is drawn
+ * outside the cell buffers, and the differential redraw
+ * would otherwise leave its residue on cells the game
+ * thinks are unchanged. */
+void plat_invalidate_rows(int y0, int y1);
 long plat_ticks(void);		/* centiseconds since boot (ONTIME) */
 /* Held-key repeat timing from the OS (SWITCH.X) settings in
  * SRAM: repeat delay at $ED003A, repeat interval at $ED003B,
@@ -331,6 +348,23 @@ struct plat_key {
 int plat_key_poll(struct plat_key *key);
 /* Blocking command-key read: skips modifier-only events. */
 void plat_key_wait(struct plat_key *key);
+/* Blocking DOS console read for string editing only:
+ * the path a FEP (ASK68K) sits on, so Ctrl+XF1 reaches it
+ * and confirmed Shift_JIS bytes come back as key codes.
+ * Reading the IOCS queue directly would steal the events
+ * from the FEP.  Skips releases and modifier-only events,
+ * and keys held at the last plat_key_flush() until they
+ * are released. */
+void plat_key_queue_wait(struct plat_key *key);
+/* String editing on/off: while on, the function-key row
+ * (hidden for the game screen) is restored so a FEP's
+ * conversion line is visible. */
+void plat_fep_mode(int on);
+/* Before string editing: drain the queue and wait briefly
+ * (bounded) for held keys to release, so ROM repeats do
+ * not type into the editor and a stuck BITSNS bit cannot
+ * block a key for the whole edit. */
+void plat_key_settle(void);
 int plat_mods(void);		/* current PLAT_MOD_* state */
 void plat_key_flush(void);	/* drop queued key events */
 /* --More-- acknowledgement mode: while on, plat_key_poll()

@@ -242,7 +242,29 @@ static int last_char;
 static int last_pending = -1;
 static long repeat_at;		/* plat_ticks() of next repeat */
 
-void x68k_text_input(int on) { text_input = on; }
+/* String editing switches readchar() to DOS console
+ * input (see plat_key_queue_wait): the path a FEP sits
+ * on, so Ctrl+XF1 starts it and full-width Shift_JIS
+ * input arrives there.  The function-key row is also
+ * restored for the edit so the FEP conversion line is
+ * visible.  Entering and leaving flush the queue and
+ * resynchronise the polling state, so queued keys never
+ * leak into gameplay and gameplay keys never leak into
+ * the editor. */
+void x68k_text_input(int on)
+{
+    if (on == text_input)
+	return;
+    text_input = on;
+    last_scan = -1;
+    if (on) {
+	plat_fep_mode(TRUE);
+	plat_key_settle();
+    } else {
+	plat_key_flush();
+	plat_fep_mode(FALSE);
+    }
+}
 void x68k_dir_input(int on) { dir_input = on; }
 void x68k_input_reset(void)
 {
@@ -333,6 +355,23 @@ static int translate(struct plat_key *key)
 	    return X68K_KEY_HOME;
 	if (key->scan == PLAT_SCAN_KP_CLR)
 	    return X68K_KEY_END;
+	/* DOS console delivers a character stream with no
+	 * scan codes: cursor keys arrive as control codes
+	 * (left ^S, right ^D, up ^E, down ^X) and DEL as
+	 * ^G.  Map them back to the editor keys; ^G can no
+	 * longer cancel (ESC does), and CLR arrives as its
+	 * KEY.SYS string, so end-of-line is Ctrl-E only. */
+	if (key->scan == 0)
+	{
+	    if (key->code == 0x13)
+		return X68K_KEY_LEFT;
+	    if (key->code == 0x04)
+		return X68K_KEY_RIGHT;
+	    if (key->code == 0x07)
+		return X68K_KEY_DEL;
+	    if (key->code == 0x05 || key->code == 0x18)
+		return -1;	/* up/down: not editor keys */
+	}
 	return key->code ? key->code : -1;
     }
     if (key->scan == PLAT_SCAN_F10)
@@ -404,6 +443,20 @@ int readchar(void)
 	ch = pending_char;
 	pending_char = -1;
 	return ch;
+    }
+    if (text_input)
+    {
+	/* DOS console input while editing a string: FEP /
+	 * full-width Shift_JIS bytes arrive here, one byte
+	 * per event; held-key repeat comes from the ROM
+	 * queue itself, so no repeat synthesis here */
+	for (;;)
+	{
+	    plat_key_queue_wait(&key);
+	    ch = translate(&key);
+	    if (ch >= 0)
+		return ch;
+	}
     }
     for (;;)
     {

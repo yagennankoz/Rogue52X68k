@@ -440,6 +440,261 @@ static int optfile_create(void)
     return rc;
 }
 
+/* ---------------- command-line options ---------------- */
+
+/*
+ * Startup parameters override the option file for this
+ * process only:
+ *
+ *   ROGUE52 [--]key=value ...   any of the thirteen options
+ *   ROGUE52 --wide --no-slime   bare boolean = true,
+ *                               no- prefix = false
+ *   ROGUE52 12345               fixed seed (unscored), as
+ *                               before
+ *   ROGUE52 --score             show the ranking board
+ *                               (for the wide/slime mode in
+ *                               force) and exit; -s and
+ *                               --ranking are aliases
+ *   ROGUE52 -h                  usage
+ *
+ * Keys are the option-file keys, case-insensitive; the
+ * leading dashes are optional (one or two).  Boolean values
+ * are the option file's words (true/false, yes/no, on/off,
+ * t/f, 1/0).  String options need =value; an empty value
+ * (--name=) unsets the option for this run, like an empty
+ * line in the option file.  Values are at most MAXSTR-1
+ * bytes.  A repeated key keeps the last value.  An unknown
+ * key, a malformed value, or a string option without
+ * =value prints the usage and exits before the game starts.
+ *
+ * The overrides are applied after the option file is read
+ * and are never written back to it: optfile_save() swaps
+ * the option-file values back in for any override the
+ * player has not since changed, so an options-screen
+ * write-back triggered by some other change does not
+ * persist them.  Changing an overridden option on the
+ * options screen (or typing a different name at the prompt)
+ * is a real change and does persist.  wide/slime given
+ * here select the starting mode directly, with no restart
+ * question; a restored save still returns to its recorded
+ * mode, and the command-line mode applies again from the
+ * next new game in the same process.
+ */
+/* Set by --score / -s / --ranking: main() shows the board
+ * for the mode in force (option file plus overrides) and
+ * exits without starting a game.  Combining it with a
+ * fixed seed is rejected as meaningless. */
+static int cmd_show_score;
+
+int optfile_show_score(void)
+{
+    return cmd_show_score;
+}
+
+struct cmd_override {
+    int present;	/* given on the command line */
+    int active;		/* applied; still suppressing write-back */
+    char value[MAXSTR];	/* raw value text ("" = unset) */
+    char cmd_value[MAXSTR]; /* applied string value */
+    int cmd_explicit;	/* applied explicit state (strings) */
+    int cmd_bool;	/* applied value (booleans) */
+    char opt_value[MAXSTR]; /* option-file string value */
+    int opt_explicit;	/* option-file explicit state */
+    int opt_bool;	/* option-file value (booleans) */
+};
+static struct cmd_override cmd_overrides[OPT_ITEM_COUNT];
+
+static int *explicit_slot(int idx)
+{
+    if (is_fruit_item(idx)) return &fruit_explicit;
+    if (is_name_item(idx)) return &name_explicit;
+    if (is_file_item(idx)) return &file_explicit;
+    if (is_mesg_item(idx)) return &mesg_explicit;
+    if (is_color_item(idx)) return &color_explicit;
+    return NULL;
+}
+
+static void print_usage(void)
+{
+    static const char usage[] =
+	"usage: ROGUE52 [options] [seed]\r\n"
+	"  --key=value   set an option for this run only\r\n"
+	"                (dashes optional, keys as in ROGUE52.OPT)\r\n"
+	"  --wide        bare boolean means true; --no-wide false\r\n"
+	"  --score       show the ranking board and exit\r\n"
+	"                (-s, --ranking likewise; the board is\r\n"
+	"                the wide/slime division in force, so\r\n"
+	"                --score --wide shows the wide board)\r\n"
+	"  -h, --help    this usage\r\n"
+	"booleans: terse slime jump step askme passgo mono wide\r\n"
+	"          values true/false, yes/no, on/off, t/f, 1/0\r\n"
+	"strings:  name fruit file mesg color\r\n"
+	"          --name=alice --mesg=MESG_J.TXT; empty value\r\n"
+	"          (--name=) unsets the option for this run\r\n"
+	"seed:     a number fixes the first game's seed (unscored)\r\n"
+	"Command-line options override ROGUE52.OPT and are not\r\n"
+	"written back to it.\r\n";
+    write_all(1, usage, (int)strlen(usage));
+}
+
+static int bool_word_ok(const char *value)
+{
+    int len = (int)strlen(value);
+    return word_eq(value, len, "true") || word_eq(value, len, "yes")
+	|| word_eq(value, len, "on") || word_eq(value, len, "t")
+	|| word_eq(value, len, "1") || word_eq(value, len, "false")
+	|| word_eq(value, len, "no") || word_eq(value, len, "off")
+	|| word_eq(value, len, "f") || word_eq(value, len, "0");
+}
+
+/* Parse and validate the command line (before the display
+ * comes up, so errors reach the console).  A numeric
+ * argument is the fixed seed, reported through seed_out /
+ * have_seed_out.  Returns 0 to run, 1 for help (usage
+ * printed), -1 for a bad argument (usage printed).  The
+ * values themselves are applied by optfile_apply_cmdline()
+ * after the option file has been read. */
+int optfile_parse_args(int argc, char **argv,
+		       unsigned long *seed_out, int *have_seed_out)
+{
+    int argi;
+
+    *have_seed_out = 0;
+    for (argi = 1; argi < argc; argi++) {
+	const char *arg = argv[argi];
+	const char *p = arg;
+	const char *eq;
+	int i, negate = 0;
+
+	if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0
+	    || strcmp(arg, "-?") == 0 || strcmp(arg, "--?") == 0) {
+	    print_usage();
+	    return 1;
+	}
+	{
+	    const char *q = p;
+	    if (q[0] == '-')
+		q++;
+	    if (q[0] == '-')
+		q++;
+	    if (strcmp(arg, "-s") == 0
+		|| word_eq(q, (int)strlen(q), "score")
+		|| word_eq(q, (int)strlen(q), "ranking")) {
+		if (*have_seed_out)
+		    goto bad;	/* no game, so no seed */
+		cmd_show_score = 1;
+		continue;
+	    }
+	}
+	if (p[0] >= '0' && p[0] <= '9') {
+	    char *end;
+	    unsigned long v = strtoul(p, &end, 10);
+	    if (*end != '\0' || cmd_show_score)
+		goto bad;
+	    *seed_out = v;
+	    *have_seed_out = 1;
+	    continue;
+	}
+	if (p[0] == '-')
+	    p++;
+	if (p[0] == '-')
+	    p++;
+	eq = strchr(p, '=');
+	/* key is p..eq (or the whole word); a no- prefix on a
+	 * boolean key negates it */
+	for (i = 0; i < (int)OPT_ITEM_COUNT; i++) {
+	    int klen = eq ? (int)(eq - p) : (int)strlen(p);
+	    if (word_eq(p, klen, opt_items[i].key))
+		break;
+	    if (opt_items[i].kind == OPT_BOOL && klen > 3
+		&& word_eq(p, 3, "no-")
+		&& word_eq(p + 3, klen - 3, opt_items[i].key)) {
+		negate = 1;
+		break;
+	    }
+	}
+	if (i >= (int)OPT_ITEM_COUNT)
+	    goto bad;
+	if (opt_items[i].kind == OPT_BOOL) {
+	    const char *value = eq ? eq + 1
+		: (negate ? "false" : "true");
+	    if (negate && eq)
+		goto bad;
+	    if (!bool_word_ok(value))
+		goto bad;
+	    cmd_overrides[i].present = 1;
+	    strcpy(cmd_overrides[i].value, value);
+	} else {
+	    if (eq == NULL || negate)
+		goto bad;
+	    if ((int)strlen(eq + 1) >= MAXSTR)
+		goto bad;
+	    cmd_overrides[i].present = 1;
+	    strcpy(cmd_overrides[i].value, eq + 1);
+	}
+	continue;
+    bad:
+	{
+	    char msg[128];
+	    strcpy(msg, "ROGUE52: bad argument: ");
+	    strncat(msg, arg, sizeof(msg) - strlen(msg) - 3);
+	    strcat(msg, "\r\n");
+	    write_all(1, msg, (int)strlen(msg));
+	}
+	print_usage();
+	return -1;
+    }
+    return 0;
+}
+
+/* Apply the parsed overrides over the option-file values,
+ * remembering the option-file values so optfile_save() can
+ * keep them out of the file. */
+void optfile_apply_cmdline(void)
+{
+    int i;
+
+    for (i = 0; i < (int)OPT_ITEM_COUNT; i++) {
+	struct cmd_override *ov = &cmd_overrides[i];
+	int *slot;
+
+	if (!ov->present)
+	    continue;
+	if (opt_items[i].kind == OPT_BOOL) {
+	    ov->opt_bool = *opt_items[i].bval;
+	    apply_value(i, ov->value);
+	    ov->cmd_bool = *opt_items[i].bval;
+	} else {
+	    slot = explicit_slot(i);
+	    strcpy(ov->opt_value, opt_items[i].sval);
+	    ov->opt_explicit = slot ? *slot : 0;
+	    apply_value(i, ov->value);
+	    strcpy(ov->cmd_value, opt_items[i].sval);
+	    ov->cmd_explicit = slot ? *slot : 0;
+	}
+	ov->active = 1;
+    }
+}
+
+/* Is the current value still the command-line one (so a
+ * write-back must not persist it)?  An unset string stays
+ * "unchanged" whatever default text it currently holds;
+ * setting or clearing it explicitly is a change. */
+static int override_unchanged(int idx)
+{
+    struct cmd_override *ov = &cmd_overrides[idx];
+    int *slot;
+
+    if (opt_items[idx].kind == OPT_BOOL)
+	return *opt_items[idx].bval == ov->cmd_bool;
+    slot = explicit_slot(idx);
+    if ((slot ? *slot : 0) != ov->cmd_explicit)
+	return 0;
+    if (!ov->cmd_explicit)
+	return 1;
+    return strcmp(opt_items[idx].sval, ov->cmd_value) == 0;
+}
+
 /* ---------------- load / save ---------------- */
 
 int optfile_load(void)
@@ -462,7 +717,7 @@ int optfile_load(void)
     return 0;
 }
 
-int optfile_save(void)
+static int optfile_save_inner(void)
 {
     struct opt_reader r;
     char line[512], value[256];
@@ -554,4 +809,60 @@ int optfile_save(void)
 	return -1;
     }
     return 0;
+}
+
+/* Write the option file, keeping command-line overrides
+ * out of it: an override the player has not changed since
+ * startup is swapped back to its option-file value for the
+ * duration of the write.  An override the player has
+ * changed (options screen, name prompt) is a real change:
+ * it is written as-is and stops being an override. */
+int optfile_save(void)
+{
+    int i, rc;
+    unsigned char swapped[OPT_ITEM_COUNT];
+    char cur_value[OPT_ITEM_COUNT][MAXSTR];
+    int cur_explicit[OPT_ITEM_COUNT];
+    int cur_bool[OPT_ITEM_COUNT];
+
+    memset(swapped, 0, sizeof(swapped));
+    for (i = 0; i < (int)OPT_ITEM_COUNT; i++) {
+	struct cmd_override *ov = &cmd_overrides[i];
+	int *slot;
+
+	if (!ov->active)
+	    continue;
+	if (!override_unchanged(i)) {
+	    ov->active = 0;
+	    continue;
+	}
+	swapped[i] = 1;
+	if (opt_items[i].kind == OPT_BOOL) {
+	    cur_bool[i] = *opt_items[i].bval;
+	    *opt_items[i].bval = ov->opt_bool;
+	} else {
+	    slot = explicit_slot(i);
+	    strcpy(cur_value[i], opt_items[i].sval);
+	    cur_explicit[i] = slot ? *slot : 0;
+	    strcpy(opt_items[i].sval, ov->opt_value);
+	    if (slot)
+		*slot = ov->opt_explicit;
+	}
+    }
+    rc = optfile_save_inner();
+    for (i = 0; i < (int)OPT_ITEM_COUNT; i++) {
+	int *slot;
+
+	if (!swapped[i])
+	    continue;
+	if (opt_items[i].kind == OPT_BOOL) {
+	    *opt_items[i].bval = cur_bool[i];
+	} else {
+	    slot = explicit_slot(i);
+	    strcpy(opt_items[i].sval, cur_value[i]);
+	    if (slot)
+		*slot = cur_explicit[i];
+	}
+    }
+    return rc;
 }

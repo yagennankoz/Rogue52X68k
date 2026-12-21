@@ -556,6 +556,36 @@ void plat_invalidate(void)
     phys_valid = 0;
 }
 
+void plat_invalidate_rows(int y0, int y1)
+{
+    int x, y;
+    if (!phys_valid)
+	return;
+    if (y0 < 0) y0 = 0;
+    if (y1 >= PLAT_ROWS) y1 = PLAT_ROWS - 1;
+    for (y = y0; y <= y1; y++)
+	for (x = 0; x < PLAT_COLS; x++) {
+	    phys[y][x].ch = 0xffff;
+	    phys[y][x].cat = 0xff;
+	    phys[y][x].attr = 0xff;
+	}
+}
+
+void plat_text_cursor(WINDOW *win, int y, int x)
+{
+    (void)win;
+    if (!initialised)
+	return;
+    if (y < 0) y = 0;
+    if (y >= LINES) y = LINES - 1;
+    if (x < 0) x = 0;
+    if (x >= COLS) x = COLS - 1;
+    /* both cursors: the FEP sits on the DOS console path,
+     * but its preedit position may be taken from either */
+    _dos_c_locate(x + PLAT_ORIGIN_X, y + PLAT_ORIGIN_Y);
+    _iocs_b_locate(x + PLAT_ORIGIN_X, y + PLAT_ORIGIN_Y);
+}
+
 int plat_last_diff(void) { return last_diff; }
 
 /* ---------------- TVRAM rendering (map rows) ---------------- */
@@ -1476,9 +1506,17 @@ static int fallback_code(int scan, int mods)
 
 int plat_key_poll(struct plat_key *key)
 {
-    static signed char qcode[128];
+    /* Gameplay codes are ASCII: a queued code >= 0x80
+     * (halfwidth kana under kana lock, a Shift_JIS byte)
+     * must not reach the command layer, or movement keys
+     * stop working while kana lock is on.  Such codes fall
+     * back to the scan-code keymap below.  String editing
+     * reads through DOS instead (plat_key_queue_wait),
+     * where halfwidth kana and confirmed full-width text
+     * are accepted. */
+    static int qcode[128];
     static unsigned char qscan[32];
-    static signed char qevcode[32];
+    static int qevcode[32];
     int scan, mods, k, nq = 0, i;
 
     if (pending_count > 0) {
@@ -1493,10 +1531,10 @@ int plat_key_poll(struct plat_key *key)
     while (_iocs_b_keysns() != 0) {
 	k = _iocs_b_keyinp();
 	if (((k >> 8) & 0xff) < 0x80)
-	    qcode[(k >> 8) & 0xff] = (signed char)(k & 0xff);
+	    qcode[(k >> 8) & 0xff] = k & 0xff;
 	if (nq < 32) {
 	    qscan[nq] = (unsigned char)((k >> 8) & 0xff);
-	    qevcode[nq] = (signed char)(k & 0xff);
+	    qevcode[nq] = k & 0xff;
 	    nq++;
 	}
     }
@@ -1509,7 +1547,8 @@ int plat_key_poll(struct plat_key *key)
 	k = pending_count;
 	pending[(pending_head + k) & 7].scan = scan;
 	pending[(pending_head + k) & 7].code =
-	    (qcode[scan] > 0) ? qcode[scan] : fallback_code(scan, mods);
+	    (qcode[scan] > 0 && qcode[scan] < 0x80)
+		? qcode[scan] : fallback_code(scan, mods);
 	pending[(pending_head + k) & 7].mods = mods;
 	pending_count++;
     }
@@ -1533,8 +1572,8 @@ int plat_key_poll(struct plat_key *key)
 	    if (bit_of(flush_held, scan))
 		continue;
 	    key->scan = scan;
-	    key->code = qevcode[i] > 0 ? qevcode[i]
-		: fallback_code(scan, mods);
+	    key->code = (qevcode[i] > 0 && qevcode[i] < 0x80)
+		? qevcode[i] : fallback_code(scan, mods);
 	    key->mods = mods;
 	    return 1;
 	}
@@ -1560,10 +1599,55 @@ void plat_key_wait(struct plat_key *key)
     }
 }
 
+/*
+ * String editing reads keys through the DOS console
+ * input calls (_INKEY to wait, _INPOUT to peek/drain),
+ * not IOCS directly: a resident FEP (ASK68K) sits on the
+ * DOS console-input path and itself consumes the IOCS
+ * queue, tracking Shift/Ctrl from the queued events.  An
+ * application reading _B_KEYINP itself steals those
+ * events, so Ctrl+XF1 never reaches the FEP and it never
+ * starts (and modifier state can lock up inside ASK68K).
+ * Through DOS input the FEP sees the activation key,
+ * holds the romaji/kana keys while converting, and
+ * delivers the confirmed Shift_JIS bytes as ordinary
+ * character codes.  The stream carries no scan codes:
+ * cursor keys arrive as control codes and HOME as its
+ * KEY.SYS string (see io.c translate()).
+ *
+ * Blocking input, used only while a string is being
+ * edited.  Gameplay input polls BITSNS edges (no
+ * typeahead, Shift+direction synthesis), but that path
+ * cannot see Japanese input: a FEP delivers confirmed
+ * Shift_JIS bytes with no matching physical key edge,
+ * and the keyboard's own full-width mode likewise
+ * queues two-byte codes.  Polling edges would insert
+ * the romaji letters and drop the confirmed bytes.
+ * ROM key repeat still applies to held BS/cursor keys.
+ * The caller flushes the queue on entry and exit, so
+ * no typeahead leaks either way.
+ */
+void plat_key_queue_wait(struct plat_key *key)
+{
+    key->scan = 0;
+    key->code = _dos_inkey() & 0xff;
+    key->mods = plat_mods();
+    /* HOME arrives through the DOS stream as its
+     * KEY.SYS string ESC 'E', queued together; a lone
+     * ESC (cancel) has nothing queued behind it. */
+    if (key->code == 0x1b && (_dos_inpout(0xfe) & 0xff) == 'E') {
+	_dos_inpout(0xff);
+	key->scan = PLAT_SCAN_HOME;
+	key->code = 0;
+    }
+}
+
 void plat_key_flush(void)
 {
-    while (_iocs_b_keysns() != 0)
-	_iocs_b_keyinp();
+    /* Drain through DOS as well, so flushing around string
+     * editing does not steal queued events from a FEP. */
+    while (_dos_inpout(0xfe) != 0)
+	_dos_inpout(0xff);
     bits_update();
     memcpy(bits_prev, bits_now, sizeof(bits_now));
     memcpy(flush_held, bits_now, sizeof(bits_now));
@@ -1573,6 +1657,68 @@ void plat_key_flush(void)
 void plat_key_ack_mode(int on)
 {
     ack_mode = on;
+}
+
+/*
+ * Settle before string editing: drain the queue and wait
+ * briefly for keys held at entry to be released, so their
+ * ROM repeats cannot type into the editor.  The wait is
+ * bounded: a missed key-off can leave a BITSNS level bit
+ * stuck set with no release event ever coming, and that
+ * must not block the key for the whole edit (the held
+ * mark alone would).  After the wait the queue is drained
+ * again and the held marks are cleared; a key still held
+ * past the timeout repeats into the editor, which the
+ * player can see and erase.
+ */
+void plat_key_settle(void)
+{
+    long deadline = plat_ticks() + 30;	/* 0.3 s */
+    int g, down;
+
+    plat_key_flush();
+    for (;;) {
+	bits_update();
+	down = 0;
+	for (g = 0; g < 16; g++) {
+	    unsigned char bits = bits_now[g];
+	    if (g == (PLAT_SCAN_SHIFT >> 3))
+		bits &= ~(1 << (PLAT_SCAN_SHIFT & 7));
+	    if (g == (PLAT_SCAN_CTRL >> 3))
+		bits &= ~(1 << (PLAT_SCAN_CTRL & 7));
+	    if (bits)
+		down = 1;
+	}
+	if (!down || plat_ticks() >= deadline)
+	    break;
+    }
+    plat_key_flush();
+    memset(flush_held, 0, sizeof(flush_held));
+}
+
+/*
+ * While a string is being edited, give the function-key
+ * row back: plat_init() hides it (mode 2) for the game
+ * screen, but a FEP shows its conversion line in that row,
+ * so with the row hidden the conversion state is invisible
+ * even when the FEP does start.  Restore the mode that was
+ * in force at startup (mode 3, ordinary row, if that could
+ * not be determined) for the edit, and hide the row again
+ * afterwards.  Changing the mode redraws the labels and
+ * resets the scroll range, so re-assert the game console
+ * region after each change.
+ */
+void plat_fep_mode(int on)
+{
+    if (!initialised)
+	return;
+    if (on)
+	_dos_c_fnkmod(saved_fnkmod >= 0 ? saved_fnkmod : 3);
+    else
+	_dos_c_fnkmod(2);
+    _iocs_b_consol(plat_origin_x, plat_origin_y,
+		   plat_origin_x + COLS - 1,
+		   plat_origin_y + LINES - 1);
 }
 
 void plat_key_scan_init(void)

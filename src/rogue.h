@@ -68,6 +68,7 @@ void x68k_rollwand_set(int v);
 int x68k_save_offer(void);	/* 1 restored, 0 declined/none, -1 damaged */
 void x68k_apply_mode(int mode); /* mode (wide|slime<<1) + geometry */
 extern int x68k_restart;	/* score(): play another game */
+void x68k_show_ranking(void);	/* --score: view board, no game */
 
 /*
  * Maximum number of different things

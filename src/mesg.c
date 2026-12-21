@@ -747,7 +747,7 @@ static const char *mesg_defaults[MESG_COUNT] = {
 	"you used to be ",	/* 717 armor.c:67 */
 	" wearing %c) %s",	/* 718 armor.c:68 */
 	"throw",	/* 719 weapons.c:43 */
-	"the %s vanishes as it hits the ground",	/* 720 weapons.c:149 */
+	"%s vanishes as it hits the ground",	/* 720 weapons.c:158 */
 	"%s%d",	/* 721 weapons.c:202 */
 	"",	/* 722 weapons.c:202 */
 	"+",	/* 723 weapons.c:202 */

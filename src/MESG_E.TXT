@@ -728,7 +728,7 @@
 
 [weapons]
 719 = "throw"
-720 = "the %s vanishes as it hits the ground"
+720 = "%s vanishes as it hits the ground"
 721 = "%s%d"
 722 = ""
 723 = "+"

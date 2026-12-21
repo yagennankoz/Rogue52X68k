@@ -236,6 +236,8 @@ static void score_write_board(void)
 	_dos_delete(score_tmp());
 }
 
+static void show_board(struct sc_ent *sc2, int view_only);
+
 /*
  * score:
  *	Figure score and post it.  The board is loaded from the
@@ -253,7 +255,6 @@ int monst;
 {
     register struct sc_ent *scp;
     register struct sc_ent *sc2 = NULL;
-    int row;
 
     score_load_board();
     if (!noscore && amount > 0)
@@ -280,6 +281,23 @@ int monst;
     }
     if (sc2 != NULL)
 	score_write_board();
+    show_board(sc2, FALSE);
+}
+
+/*
+ * show_board:
+ *	Draw the ranking board and wait.  After a game
+ *	(view_only false) SPACE/RETURN starts a new game and
+ *	ESC/Q exits, recorded in x68k_restart.  View-only
+ *	(--score at startup) just waits for SPACE and returns;
+ *	no game is started and nothing is recorded.
+ */
+static void show_board(sc2, view_only)
+struct sc_ent *sc2;
+int view_only;
+{
+    register struct sc_ent *scp;
+    int row;
 
     plat_set_auto_map_cat(FALSE);
     wclear(hw);
@@ -349,9 +367,15 @@ int monst;
     }
     plat_wset_cat(hw, PLAT_CAT_PROMPT);
     mvwaddstr(hw, LINES - 2, 0,
-	      MESG(835));
+	      view_only ? MESG(839) : MESG(835));
     touchwin(hw);
     wrefresh(hw);
+    if (view_only)
+    {
+	wait_for(' ');
+	clearok(curscr, TRUE);
+	return;
+    }
     for (;;)
     {
 	int c = readchar();
@@ -367,6 +391,19 @@ int monst;
 	}
     }
     clearok(curscr, TRUE);
+}
+
+/*
+ * x68k_show_ranking:
+ *	--score at startup: show the board for the mode in
+ *	force and return.  A missing or damaged score file
+ *	shows an empty board (heading only), as after a game.
+ *	Nothing is recorded and no game is started.
+ */
+void x68k_show_ranking(void)
+{
+    score_load_board();
+    show_board(NULL, TRUE);
 }
 
 /*

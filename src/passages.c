@@ -315,47 +315,98 @@ passnum()
 
 /*
  * numpass:
- *	Number a passageway square and its brethren
+ *	Number a passageway square and its brethren.
+ *	Iterative form of the original recursion (same
+ *	depth-first order: down, up, right, left): a wide
+ *	level can join hundreds of passage cells into one
+ *	path, and the recursive form could overflow the
+ *	32KB stack into .bss.  The explicit frame stack is
+ *	bounded by the number of cells, since a cell is
+ *	numbered before its neighbours are visited and is
+ *	never expanded twice.
  */
 numpass(y, x)
 register int y, x;
 {
-    register char *fp;
-    register struct room *rp;
-    register char ch;
+    static struct {
+	short y, x;
+	char stage;
+    } stack[MAXLINES * MAXCOLS];
+    register int sp = 0;
 
-    if (y < 1 || y > LINES - 2 || x < 0 || x >= COLS)
-	return;		/* wide passages reach x = 95;
-			   the original recursion had no bounds */
-    fp = &flat(y, x);
-    if (pnumat(y, x) != 0)
-	return;
-    if (newpnum)
+    stack[sp].y = y;
+    stack[sp].x = x;
+    stack[sp].stage = 0;
+    sp++;
+    while (sp > 0)
     {
-	pnum++;
-	newpnum = FALSE;
-    }
-    /*
-     * check to see if it is a door or secret door, i.e., a new exit,
-     * or a numerable type of place
-     */
-    if ((ch = chat(y, x)) == DOOR || (!(*fp & F_REAL) && ch != FLOOR))
-    {
-	rp = &passages[pnum];
-	if (rp->r_nexits < MAXEXIT)	/* exit-list capacity guard */
+	register int cy = stack[sp - 1].y;
+	register int cx = stack[sp - 1].x;
+
+	if (stack[sp - 1].stage == 0)
 	{
-	    rp->r_exit[rp->r_nexits].y = y;
-	    rp->r_exit[rp->r_nexits++].x = x;
+	    register char *fp;
+	    register struct room *rp;
+	    register char ch;
+
+	    if (cy < 1 || cy > LINES - 2 || cx < 0 || cx >= COLS)
+	    {
+		sp--;	/* wide passages reach x = 95;
+			   the original recursion had no bounds */
+		continue;
+	    }
+	    fp = &flat(cy, cx);
+	    if (pnumat(cy, cx) != 0)
+	    {
+		sp--;
+		continue;
+	    }
+	    if (newpnum)
+	    {
+		pnum++;
+		newpnum = FALSE;
+	    }
+	    /*
+	     * check to see if it is a door or secret door, i.e., a new exit,
+	     * or a numerable type of place
+	     */
+	    if ((ch = chat(cy, cx)) == DOOR ||
+		(!(*fp & F_REAL) && ch != FLOOR))
+	    {
+		rp = &passages[pnum];
+		if (rp->r_nexits < MAXEXIT) /* exit-list capacity guard */
+		{
+		    rp->r_exit[rp->r_nexits].y = cy;
+		    rp->r_exit[rp->r_nexits++].x = cx;
+		}
+	    }
+	    else if (!(*fp & F_PASS))
+	    {
+		sp--;
+		continue;
+	    }
+	    pnumat(cy, cx) = (unsigned char) pnum;
+	    stack[sp - 1].stage = 1;
+	    continue;
+	}
+	if (stack[sp - 1].stage > 4)
+	{
+	    sp--;
+	    continue;
+	}
+	switch (stack[sp - 1].stage++)
+	{
+	    case 1: y = cy + 1; x = cx; break;
+	    case 2: y = cy - 1; x = cx; break;
+	    case 3: y = cy; x = cx + 1; break;
+	    default: y = cy; x = cx - 1; break;
+	}
+	if (sp < MAXLINES * MAXCOLS)
+	{
+	    stack[sp].y = y;
+	    stack[sp].x = x;
+	    stack[sp].stage = 0;
+	    sp++;
 	}
     }
-    else if (!(*fp & F_PASS))
-	return;
-    pnumat(y, x) = (unsigned char) pnum;
-    /*
-     * recurse on the surrounding places
-     */
-    numpass(y + 1, x);
-    numpass(y - 1, x);
-    numpass(y, x + 1);
-    numpass(y, x - 1);
 }

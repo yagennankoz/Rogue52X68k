@@ -17,7 +17,7 @@ The `bin/` directory holds the executable set.
 
 | File | Description |
 |---|---|
-| `ROGUE52.X` | Executable (195,258 bytes, MD5 `51375de257da3e13397458f0ef323b07`) |
+| `ROGUE52.X` | Executable (201,710 bytes, MD5 `a028458f73081ae4f979027cc3f2c365`) |
 | `MESG_E.TXT` | English message definitions |
 | `MESG_J.TXT` | Japanese message definitions (Shift_JIS) |
 | `COLOR.TXT` | Colour definitions |
@@ -57,9 +57,10 @@ queue for it to flush), this port adds:
 - `mesg`: message definition file name
 - `color`: colour definition file name
 - `wide`: wide mode (96x31 display, 4x4 room grid)
-- `slime`: replace the S-slot snake with the PC Rogue (Epyx) slime:
-  2 hit dice, armour class 8, 1d3 damage; sluggish (acts every other
-  turn) unless next to you, and when your attack misses it, it
+- `slime`: replace the S-slot snake with the PC Rogue (Epyx) slime,
+  found on levels 2-11: 2 hit dice, armour class 8, 1d3 damage;
+  sluggish (acts every other turn) unless next to you, and when
+  your attack misses it, it
   divides with 74% probability (the child is a fresh slime on a
   free neighbouring cell; the parent keeps its hit points).  The
   Changing it asks whether to restart at once; answering No
@@ -78,6 +79,26 @@ Erasing any string option (`name` / `fruit` / `file` / `mesg` / `color`) complet
 so you can edit a file in place, enter and leave the options screen,
 and see the change immediately.
 
+Text input (name entry, call naming, string options) accepts
+full-width (Shift_JIS) characters and halfwidth kana, via a FEP,
+full-width input mode, or kana mode; BS/DEL and cursor movement work
+one full-width character at a time.
+
+Every option can also be given on the command line (`ROGUE52
+--name=alice --wide --mesg=MESG_J.TXT`, `ROGUE52 --no-wide 12345`;
+booleans bare, with `no-`, or as `=true` etc., strings as
+`key=value`, an empty value unsets, and leading `--` is optional).
+Command-line options override `ROGUE52.OPT` but are not written back
+to it; they apply to that run only (changing such an option on the
+options screen saves it as usual). Giving `wide`/`slime` starts in
+that mode with no restart question, but a restored save resumes in
+the mode recorded in the save. A bare number is a fixed seed, `-h` /
+`--help` prints usage, and an invalid argument prints an error and
+exits. `--score` (also `-s` / `--ranking`) shows the ranking board
+only and exits without starting a game; the division follows the
+wide/slime settings in force, so `--score --wide` shows the wide
+board and `--score --no-wide --no-slime` the normal one. See "Command-line options" in the manual.
+
 ## Wide mode
 
 A 96x31 screen with a 4x4 room grid instead of 3x3. Monster, item, and
@@ -90,6 +111,11 @@ asks whether to restart immediately.
 - `S` saves the game (default file `rogue.sav`). Saves are single-use:
   a successful restore deletes the save file. Restore is offered at
   startup
+- The player name is recorded in the save and resumes regardless of
+  the `name` option (a game started under the definition's default
+  name records "unset" and resumes under the default name in force
+  at restore time; older saves without a recorded name still load
+  and use the OPT name or the default, as before)
 - Rankings persist in a separate file per mode combination
   (`ROGUE52.SCR` / `ROGUE52W.SCR` / `ROGUE52S.SCR` / `ROGUE5WS.SCR`).
   Multiple entries under the same name are allowed. Wizard use and a

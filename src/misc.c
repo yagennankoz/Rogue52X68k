@@ -61,7 +61,7 @@ bool wakeup;
     rp = proom;
     if (!ce(oldpos, hero))
     {
-	if ((oldrp->r_flags & (ISGONE|ISDARK)) == ISDARK && !on(player,ISBLIND))
+	if (oldrp != NULL && (oldrp->r_flags & (ISGONE|ISDARK)) == ISDARK && !on(player,ISBLIND))
 	{
 	    ey = oldpos.y + 1;
 	    ex = oldpos.x + 1;

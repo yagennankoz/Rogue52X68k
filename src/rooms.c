@@ -201,6 +201,15 @@ register coord *cp;
     register THING *tp;
 
     rp = proom = roomin(cp);
+    if (rp == NULL)
+    {
+	/* Not in any room or passage (roomin() has already
+	 * reported the bizarre place).  Treat it as a gone
+	 * room so proom is never NULL for the callers that
+	 * dereference it. */
+	proom = &passages[0];
+	return;
+    }
     if (rp->r_flags & ISGONE)
     {
 	msg(MESG(811));

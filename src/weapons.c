@@ -149,9 +149,14 @@ register bool pr;
 	attach(lvl_obj, obj);
 	return;
     }
-    discard(obj);
+    /* Name the item as a whole: obj may be a potion, scroll,
+     * etc., not just a weapon, so w_names[obj->o_which] would
+     * give a wrong name and read past the weapon table for
+     * o_which >= MAXWEAPONS.  Take the name before discard()
+     * frees obj. */
     if (pr)
-	msg(MESG(720), w_names[obj->o_which]);
+	msg(MESG(720), inv_name(obj, TRUE));
+    discard(obj);
 }
 
 /*

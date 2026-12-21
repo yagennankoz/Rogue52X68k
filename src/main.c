@@ -40,9 +40,12 @@ static int have_arg_seed;
 
 /* Initial mi_prob values, snapshotted before the first init_*()
  * accumulates them into cumulative probabilities; restored before
- * every game so a 2nd run does not double-accumulate. */
+ * every game so a 2nd run does not double-accumulate.  The ring
+ * mi_worth base values are snapshotted the same way: init_stones()
+ * adds the stone value onto them every game. */
 static shint prob_things[NUMTHINGS], prob_s[MAXSCROLLS],
     prob_p[MAXPOTIONS], prob_r[MAXRINGS], prob_ws[MAXSTICKS];
+static short worth_r[MAXRINGS];
 
 static void snapshot_probs(void)
 {
@@ -53,6 +56,7 @@ static void snapshot_probs(void)
     for (i = 0; i < MAXPOTIONS; i++) prob_p[i] = p_magic[i].mi_prob;
     for (i = 0; i < MAXRINGS; i++) prob_r[i] = r_magic[i].mi_prob;
     for (i = 0; i < MAXSTICKS; i++) prob_ws[i] = ws_magic[i].mi_prob;
+    for (i = 0; i < MAXRINGS; i++) worth_r[i] = r_magic[i].mi_worth;
 }
 
 static void restore_probs(void)
@@ -64,6 +68,7 @@ static void restore_probs(void)
     for (i = 0; i < MAXPOTIONS; i++) p_magic[i].mi_prob = prob_p[i];
     for (i = 0; i < MAXRINGS; i++) r_magic[i].mi_prob = prob_r[i];
     for (i = 0; i < MAXSTICKS; i++) ws_magic[i].mi_prob = prob_ws[i];
+    for (i = 0; i < MAXRINGS; i++) r_magic[i].mi_worth = worth_r[i];
 }
 
 void x68k_game_over(void)
@@ -216,17 +221,20 @@ int argc;
 char **argv;
 {
     int first = TRUE;
-    int argi;
+    int have_seed = FALSE;
 
-    /* Argument: a number is the fixed seed for the first
-     * game.  Definition files are selected by the mesg/color
-     * options. */
-    for (argi = 1; argi < argc; argi++)
-	if (argv[argi][0] >= '0' && argv[argi][0] <= '9')
-	{
-	    arg_seed = strtoul(argv[argi], NULL, 10);
-	    have_arg_seed = TRUE;
-	}
+    /* Arguments: [--]key=value sets any option for this
+     * process only (overriding ROGUE52.OPT, never written
+     * back), a bare number is the fixed seed for the first
+     * game, -h prints usage.  Parsed and validated before
+     * the display comes up so errors reach the console;
+     * applied after the option file is read, below. */
+    {
+	int rc = optfile_parse_args(argc, argv, &arg_seed, &have_seed);
+	if (rc != 0)
+	    return rc < 0 ? 1 : 0;
+    }
+    have_arg_seed = have_seed;
     /* Built-in defaults first, then the option file (created with
      * the defaults if missing), then the definition files the
      * options name.  A definition file that cannot be opened
@@ -257,7 +265,11 @@ char **argv;
     mvaddstr(0, 0, MESG(890));
     refresh();
     optfile_load();
-    /* geometry follows the persisted wide option (and
+    /* command-line options override the option file for
+     * this process (mode, definition files, name, ...);
+     * they are not written back (see optfile.c) */
+    optfile_apply_cmdline();
+    /* geometry follows the wide option (and
      * the ranking division the slime option); redraw the
      * loading title in the new geometry.  A restored save
      * may still switch the mode to its own (see save.c);
@@ -273,6 +285,16 @@ char **argv;
     color_load(color_file_name);
     plat_set_monochrome(mono);
     snapshot_probs();
+
+    /* --score: show the ranking board for the mode in
+     * force (option file plus command-line wide/slime)
+     * and exit without starting a game */
+    if (optfile_show_score())
+    {
+	x68k_show_ranking();
+	endwin();
+	return 0;
+    }
 
     for (;;)
     {
@@ -295,8 +317,10 @@ char **argv;
 	if (first && x68k_save_offer() == 1)
 	    restored = TRUE;
 	if (restored && whoami[0] == '\0')
-	    /* no stored name and no prompt on this path:
-	     * use the definition's default for this game */
+	    /* the save carried no explicit name (unset, or a
+	     * version 1 save with no name option set) and
+	     * there is no prompt on this path: use the
+	     * definition's default for this game */
 	    strcpy(whoami, MESG(5));
 
 	if (!restored)
