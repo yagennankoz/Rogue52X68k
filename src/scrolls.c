@@ -173,6 +173,7 @@ read_scroll()
 	     */
 	    ch = FALSE;
 	    wclear(hw);
+	    plat_wset_cat(hw, PLAT_CAT_LIST);
 	    for (op = lvl_obj; op != NULL; op = next(op))
 		if (op->o_type == GOLD)
 		{

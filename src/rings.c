@@ -128,6 +128,7 @@ gethand()
 
     for (;;)
     {
+	x68k_log_prompt();
 	if (terse)
 	    msg(MESG(782));
 	else
@@ -186,7 +187,7 @@ char *
 ring_num(obj)
 register THING *obj;
 {
-    static char buf[5];
+    static char buf[16];
 
     if (!(obj->o_flags & ISKNOW))
 	return MESG(786);
@@ -197,7 +198,8 @@ register THING *obj;
 	case R_ADDDAM:
 	case R_ADDHIT:
 	    buf[0] = ' ';
-	    strcpy(&buf[1], num(obj->o_ac, 0, RING));
+	    plat_strlcpy(&buf[1], (int)sizeof(buf) - 1,
+		 num(obj->o_ac, 0, RING));
 	otherwise:
 	    return MESG(787);
     }

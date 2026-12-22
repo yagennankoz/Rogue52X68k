@@ -383,6 +383,7 @@ genocide()
     register int i;
     register THING *nmp;
 
+    x68k_log_prompt();
     addmsg(MESG(650));
     if (!terse)
 	addmsg(MESG(651));
@@ -393,6 +394,7 @@ genocide()
 	else
 	{
 	    mpos = 0;
+	    x68k_log_prompt();
 	    msg(MESG(653));
 	}
     mpos = 0;

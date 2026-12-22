@@ -71,6 +71,10 @@ int msg(const char *fmt, ...)
 	move(0, 0);
 	clrtoeol();
 	mpos = 0;
+	/* Erasing the standing line: a real message goes
+	 * into the log, never vanishes unrecorded.  Prompt
+	 * erases call x68k_log_discard() first. */
+	x68k_log_commit();
 	return 0;
     }
     va_start(ap, fmt);
@@ -102,6 +106,189 @@ char *plat_sprintf(char *buf, const char *fmt, ...)
     return buf;
 }
 
+
+/* ---------------- pane message log ----------------
+ * In pane geometry messages are kept in a 64-line ring
+ * and shown in the bottom log pane (7 lines, physical
+ * rows 23..29); there is no message row at the top --
+ * the map starts at physical row 0 and physical row
+ * 30, below the log, is the prompt line (see plat.c
+ * pane shift).  A real message is shown at the bottom
+ * of the log from the moment it is posted: it is the
+ * standing line (log_current) and log_redraw() counts
+ * it as the log's last line, so when it later enters
+ * the ring (the next message replaces it, or it is
+ * erased for the next command: x68k_log_commit) its
+ * place on screen does not move.  Prompts are marked
+ * with x68k_log_prompt() before they are posted; a
+ * prompt stands on the prompt line only, never enters
+ * the log, and erasing it discards it.  Erasing the
+ * standing line with msg("") commits a real message,
+ * so it never vanishes unrecorded.  The ring is
+ * maintained in every geometry, so toggling the pane
+ * on mid-game keeps the history.  --More-- is only
+ * needed when more unseen messages than the log pane
+ * can show have piled up since the player last had a
+ * chance to read them (command input, or a --More--
+ * acknowledgement); while they fit in the log pane,
+ * successive messages do not wait.  ROLL UP/DOWN page
+ * through the history without taking a turn. */
+#define LOG_LINES 64
+#define LOG_ROWS 7
+static char log_ring[LOG_LINES][80];
+static int log_count;       /* lines stored (<= LOG_LINES) */
+static int log_head;        /* next write slot */
+static int log_view;        /* lines back from the latest */
+static int log_unseen;      /* messages since last seen */
+static char log_current[80]; /* standing message / prompt */
+static int log_current_valid;
+static int log_current_prompt; /* standing line is a prompt */
+static int log_next_prompt;  /* next endmsg() is a prompt */
+
+/* Lines the log pane can show, counting the standing
+ * message as its last line (prompts stand elsewhere). */
+static int log_total(void)
+{
+    return log_count +
+	(log_current_valid && !log_current_prompt ? 1 : 0);
+}
+
+static void log_redraw(void)
+{
+    int i;
+    if (!plat_pane_active())
+	return;
+    plat_pane_log_sep(MESG(981), PLAT_CAT_PROMPT);
+    for (i = 0; i < LOG_ROWS; i++) {
+	int idx = log_total() - LOG_ROWS - log_view + i;
+	char buf[96];
+	if (idx < 0) {
+	    buf[0] = '\0';
+	} else if (idx >= log_count) {
+	    strcpy(buf, log_current);   /* standing message */
+	} else {
+	    int slot = (log_head - log_count + idx) % LOG_LINES;
+	    if (slot < 0)
+		slot += LOG_LINES;
+	    strcpy(buf, log_ring[slot]);
+	}
+	if (log_view > 0 && i == LOG_ROWS - 1) {
+	    /* past-view marker at the right end */
+	    const char *mark = MESG(982);
+	    int bl = strlen(buf), ml = strlen(mark), pad, i;
+	    if (bl > 79 - ml) {
+		/* cut at a Shift_JIS boundary */
+		bl = 79 - ml;
+		for (i = 0; i < bl; ) {
+		    unsigned char c = (unsigned char)buf[i];
+		    if ((c >= 0x81 && c <= 0x9f) ||
+			(c >= 0xe0 && c <= 0xfc)) {
+			if (i + 1 >= bl) { bl = i; break; }
+			i += 2;
+		    } else
+			i++;
+		}
+	    }
+	    for (pad = bl; pad < 79 - ml; pad++)
+		buf[pad] = ' ';
+	    strcpy(buf + 79 - ml, mark);
+	}
+	plat_pane_log_line(i, buf, PLAT_CAT_MSG);
+    }
+}
+
+void x68k_log_clear(void)
+{
+    log_count = log_head = log_view = log_unseen = 0;
+    log_current_valid = 0;
+    log_current_prompt = 0;
+    log_next_prompt = 0;
+    log_redraw();
+}
+
+void x68k_log_seen(void)
+{
+    log_unseen = 0;
+}
+
+/* Mark the next message posted as a prompt: it stands
+ * on the prompt line (physical row 30 in pane
+ * geometry, the message row otherwise) and never
+ * enters the log.  Callers are the prompt sites
+ * (direction, item choice, naming, confirmation...). */
+void x68k_log_prompt(void)
+{
+    log_next_prompt = 1;
+}
+
+static void log_add(const char *str)
+{
+    /* 79 bytes, cut at a Shift_JIS boundary so the log
+     * line never ends in half a character */
+    plat_strlcpy(log_ring[log_head],
+		 sizeof(log_ring[log_head]), str);
+    log_head = (log_head + 1) % LOG_LINES;
+    if (log_count < LOG_LINES)
+	log_count++;
+    log_view = 0;       /* a new message shows the latest */
+    log_redraw();
+}
+
+/* As log_add(), but the standing message was already
+ * shown as the log's last line, so committing it must
+ * not move anything on screen -- not even the scroll
+ * position the player left with ROLL UP/DOWN. */
+static void log_add_keep(const char *str)
+{
+    int view = log_view;
+    log_add(str);
+    log_view = view;
+    log_redraw();
+}
+
+/* The standing message is about to be erased for the
+ * next command (command.c): move it into the log now,
+ * so the latest message does not vanish from the
+ * bottom line without ever reaching the log. */
+void x68k_log_commit(void)
+{
+    if (log_current_valid && !log_current_prompt)
+	log_add_keep(log_current);
+    log_current_valid = 0;
+    log_current_prompt = 0;
+}
+
+/* Erasing a prompt: the standing line is a prompt,
+ * not a message, so drop it without logging; called
+ * explicitly before the msg("") that erases it,
+ * otherwise that erase would commit the prompt text
+ * into the log. */
+void x68k_log_discard(void)
+{
+    log_current_valid = 0;
+    log_current_prompt = 0;
+    log_redraw();
+}
+
+static void log_scroll(int dir)
+{
+    int maxview;
+    if (!plat_pane_shown())
+	return;  /* full-screen text: ROLL must not redraw
+		    the game screen over it (ranking prompt
+		    line vanished this way) */
+    maxview = log_total() - LOG_ROWS;
+    if (maxview < 0)
+	maxview = 0;
+    log_view += dir * LOG_ROWS;
+    if (log_view > maxview)
+	log_view = maxview;
+    if (log_view < 0)
+	log_view = 0;
+    log_redraw();
+    refresh();
+}
+
 /*
  * more_ack: the --More-- acknowledgement discipline:
  *   - a key already held (or tapped into the queue) when
@@ -121,9 +308,13 @@ char *plat_sprintf(char *buf, const char *fmt, ...)
  *     cleared, so a counted command resumes after the
  *     acknowledgement.
  * The acknowledging press is consumed here and cannot
- * leak into the following prompt: input is event-based,
- * the held-key repeat state is reset, and merely holding
- * the key generates no further event.
+ * leak into the following prompt: the held-key repeat
+ * state is reset and the queue/pending list is flushed
+ * on exit, so extra presses tapped during the grace (or
+ * simultaneous edges captured alongside the ack) cannot
+ * immediately dismiss the next message or act as the
+ * next command.  Merely holding the key generates no
+ * further event.
  * endmsg's --More-- uses this with any key; the
  * wait_for(' ') sites (inventory pages, score board,
  * tombstone) use the same flush + queued-press
@@ -161,7 +352,15 @@ static void more_ack(void)
     plat_key_ack_mode(TRUE);
     deadline = plat_ticks() + MORE_GRACE_CS;
     while (plat_ticks() < deadline) {
-	if (plat_key_poll(&key) && key.scan < 0x80 &&
+	if (!plat_key_poll(&key))
+	    continue;
+	if (plat_pane_active() &&
+	    (key.scan == PLAT_SCAN_ROLLUP ||
+	     key.scan == PLAT_SCAN_ROLLDOWN)) {
+	    log_scroll(key.scan == PLAT_SCAN_ROLLUP ? 1 : -1);
+	    continue;   /* scrolling is not an acknowledgement */
+	}
+	if (key.scan < 0x80 &&
 	    key.scan != PLAT_SCAN_SHIFT &&
 	    key.scan != PLAT_SCAN_CTRL) {
 	    if (key.code == ' ')
@@ -172,6 +371,12 @@ static void more_ack(void)
     if (!fresh) {
 	for (;;) {
 	    plat_key_wait(&key);/* one fresh press, any key */
+	    if (plat_pane_active() &&
+		(key.scan == PLAT_SCAN_ROLLUP ||
+		 key.scan == PLAT_SCAN_ROLLDOWN)) {
+		log_scroll(key.scan == PLAT_SCAN_ROLLUP ? 1 : -1);
+		continue;
+	    }
 	    if (key.scan < 0x80)
 		break;
 	}
@@ -180,6 +385,7 @@ done:
     plat_key_ack_mode(FALSE);
     last_scan = -1;
     pending_char = -1;
+    plat_key_flush();	/* no leak to next message/prompt */
 }
 
 /*
@@ -189,27 +395,62 @@ done:
  */
 endmsg()
 {
+    int prompt = log_next_prompt;
+    log_next_prompt = 0;
     if (save_msg)
     {
-	strncpy(huh, msgbuf, 127);
-	huh[127] = '\0';
+	plat_strlcpy(huh, 128, msgbuf); /* huh[128] in extern.c */
     }
-    if (mpos)
+    if (mpos && (!plat_pane_active() || log_unseen >= LOG_ROWS)
+	&& !(plat_pane_shown() && log_current_prompt))
     {
 	look(FALSE);
-	move(0, mpos);
 	plat_wset_cat(stdscr, PLAT_CAT_PROMPT);
-	addstr(MESG(63));
+	if (plat_pane_shown()) {
+	    /* the standing message already sits at the
+	     * bottom of the log; --More-- stands alone
+	     * on the prompt line below it */
+	    move(0, 0);
+	    clrtoeol();
+	    mvaddstr(0, 0, MESG(63));
+	} else {
+	    move(0, mpos);
+	    addstr(MESG(63));
+	}
 	refresh();
 	more_ack();
+	log_unseen = 0;
     }
     if (islower((unsigned char)msgbuf[0]) && msgbuf[1] != ')')
 	msgbuf[0] = toupper((unsigned char)msgbuf[0]);
     plat_wset_cat(stdscr, PLAT_CAT_MSG);
-    mvaddstr(0, 0, msgbuf);
-    clrtoeol();
+    if (plat_pane_shown() && !prompt) {
+	/* a real message goes straight to the bottom of
+	 * the log (below); the prompt line stays blank */
+	move(0, 0);
+	clrtoeol();
+    } else {
+	mvaddstr(0, 0, msgbuf);
+	clrtoeol();
+    }
     mpos = newpos;
     newpos = 0;
+    if (msgbuf[0]) {
+	/* the replaced message becomes log history at
+	 * the place it already occupied on screen; the
+	 * new one is the standing line -- the log's last
+	 * line, or the prompt line for a prompt.  Tracked
+	 * in every geometry so toggling pane on mid-game
+	 * does not lose the standing message. */
+	if (log_current_valid && !log_current_prompt)
+	    log_add(log_current);
+	plat_strlcpy(log_current, sizeof(log_current), msgbuf);
+	log_current_valid = 1;
+	log_current_prompt = prompt;
+	if (!prompt)
+	    log_unseen++;
+    }
+    log_redraw();
     refresh();
 }
 
@@ -462,6 +703,18 @@ int readchar(void)
     {
 	if (plat_key_poll(&key))
 	{
+	    if (plat_pane_active() && !text_input &&
+		(key.scan == PLAT_SCAN_ROLLUP ||
+		 key.scan == PLAT_SCAN_ROLLDOWN)) {
+		/* page the log history; no turn is taken.
+		 * Held-key repeat pages again. */
+		log_scroll(key.scan == PLAT_SCAN_ROLLUP ? 1 : -1);
+		last_scan = key.scan;
+		last_char = 0;
+		last_pending = -1;
+		repeat_at = plat_ticks() + plat_repeat_delay_cs();
+		continue;
+	    }
 	    ch = translate(&key);
 	    if (ch < 0)
 		continue;
@@ -491,6 +744,11 @@ int readchar(void)
 	    else if (plat_ticks() >= repeat_at)
 	    {
 		repeat_at = plat_ticks() + plat_repeat_interval_cs();
+		if (last_char == 0) {
+		    log_scroll(last_scan == PLAT_SCAN_ROLLUP
+			       ? 1 : -1);
+		    continue;
+		}
 		if (last_char == 'f')
 		    pending_char = last_pending;
 		return last_char;
@@ -557,6 +815,7 @@ int x68k_run_cancel(int keep)
 /*
  * x68k_dig_wait:
  *	Show the descent waiting message on the message row
+ *	(the prompt line below the log in pane geometry)
  *	before a new level is generated ("just a
  *	moment while I dig the dungeon...").  The
  *	generation itself is fast here; this keeps the old
@@ -566,6 +825,7 @@ int x68k_run_cancel(int keep)
  */
 void x68k_dig_wait(void)
 {
+    x68k_log_commit();  /* standing message -> log */
     plat_wset_cat(stdscr, PLAT_CAT_MSG);
     move(0, 0);
     clrtoeol();
@@ -590,7 +850,7 @@ char *
 unctrl(ch)
 int ch;
 {
-    static char buf[4];
+    static char buf[MAXSTR];
 
     if (ch == X68K_KEY_F10)
 	return "F10";
@@ -602,7 +862,7 @@ int ch;
 	buf[2] = '\0';
     }
     else if (ch == 0177)
-	strcpy(buf, MESG(64));
+	plat_strlcpy(buf, sizeof(buf), MESG(64));
     else
     {
 	buf[0] = ch;
@@ -627,6 +887,9 @@ void x68k_status_reset(void)
     st_lvl = 0;
 }
 
+extern char *inv_name();
+extern int pack_char();
+
 status()
 {
     register int oy, ox, temp;
@@ -635,10 +898,116 @@ status()
 	MESG(65), MESG(66), MESG(67), MESG(68)
     };
 
-    if (st_hp == pstats.s_hpt && st_exp == pstats.s_exp && st_pur == purse
+    if (!plat_pane_active()
+	&& st_hp == pstats.s_hpt && st_exp == pstats.s_exp && st_pur == purse
 	&& st_ac == (cur_armor != NULL ? cur_armor->o_ac : pstats.s_arm)
 	&& st_str == pstats.s_str && st_lvl == level && st_hungry == hungry_state)
 	    return;
+
+    if (plat_pane_active())
+    {
+	/* Right pane: status one item per row, equipment,
+	 * key help.  The logical status row is not drawn
+	 * (plat skips it), so nothing is duplicated.  This
+	 * runs on every status() call -- equipment and name
+	 * changes do not move the cached stats above, and
+	 * the pane diff in wrefresh() keeps it cheap. */
+	char buf[96];
+	int i;
+	plat_pane_show(1);
+	plat_format(buf, sizeof(buf), MESG(961), whoami);
+	plat_pane_line(0, buf, PLAT_CAT_STATUS);
+	plat_format(buf, sizeof(buf), MESG(962), level);
+	plat_pane_line(1, buf, PLAT_CAT_STATUS);
+	plat_format(buf, sizeof(buf), MESG(988), max_level);
+	plat_pane_line(2, buf, PLAT_CAT_STATUS);
+	plat_format(buf, sizeof(buf), MESG(963), purse);
+	plat_pane_line(3, buf, PLAT_CAT_STATUS);
+	plat_format(buf, sizeof(buf), MESG(964),
+		    pstats.s_hpt, max_hp);
+	plat_pane_line(4, buf, PLAT_CAT_STATUS);
+	plat_format(buf, sizeof(buf), MESG(965),
+		    pstats.s_str, max_stats.s_str);
+	plat_pane_line(5, buf, PLAT_CAT_STATUS);
+	plat_format(buf, sizeof(buf), MESG(966),
+	    cur_armor != NULL ? cur_armor->o_ac : pstats.s_arm);
+	plat_pane_line(6, buf, PLAT_CAT_STATUS);
+	plat_format(buf, sizeof(buf), MESG(967), pstats.s_lvl);
+	plat_pane_line(7, buf, PLAT_CAT_STATUS);
+	plat_format(buf, sizeof(buf), MESG(968), pstats.s_exp);
+	plat_pane_line(8, buf, PLAT_CAT_STATUS);
+	plat_format(buf, sizeof(buf), MESG(969),
+	    hungry_state ? state_name[hungry_state] : MESG(970));
+	plat_pane_line(9, buf, PLAT_CAT_STATUS);
+	buf[0] = '\0';
+	/* bounded appends: a user definition can make each
+	 * of these 63 bytes, far past the 16-column pane */
+	if (on(player, ISBLIND)) {
+	    plat_strlcat(buf, sizeof(buf), MESG(983));
+	plat_strlcat(buf, sizeof(buf), " ");
+	}
+	if (on(player, ISHUH)) {
+	    plat_strlcat(buf, sizeof(buf), MESG(984));
+	plat_strlcat(buf, sizeof(buf), " ");
+	}
+	if (on(player, ISHASTE)) {
+	    plat_strlcat(buf, sizeof(buf), MESG(985));
+	plat_strlcat(buf, sizeof(buf), " ");
+	}
+	if (on(player, ISINVIS)) {
+	    plat_strlcat(buf, sizeof(buf), MESG(986));
+	plat_strlcat(buf, sizeof(buf), " ");
+	}
+	if (on(player, ISHELD)) {
+	    plat_strlcat(buf, sizeof(buf), MESG(987));
+	plat_strlcat(buf, sizeof(buf), " ");
+	}
+	plat_pane_line(10, buf, PLAT_CAT_STATUS);
+	plat_pane_line(11, "", PLAT_CAT_STATUS);
+	plat_pane_sep(12, MESG(971), PLAT_CAT_PROMPT);
+	{
+	    THING *slots[4];
+	    slots[0] = cur_weapon;
+	    slots[1] = cur_armor;
+	    slots[2] = cur_ring[LEFT];
+	    slots[3] = cur_ring[RIGHT];
+	    for (i = 0; i < 4; i++) {
+		if (slots[i] != NULL) {
+		    plat_format(buf, sizeof(buf), "%c) %s",
+				pack_char(slots[i]),
+				inv_name(slots[i], FALSE));
+		    plat_pane_line(13 + i, buf, PLAT_CAT_LIST);
+		} else
+		    plat_pane_line(13 + i, "", PLAT_CAT_LIST);
+		}
+	}
+	plat_pane_line(17, "", PLAT_CAT_STATUS);
+	plat_pane_sep(18, MESG(972), PLAT_CAT_PROMPT);
+	{
+	    static const char *key_lines[8];
+	    key_lines[0] = MESG(973); key_lines[1] = MESG(974);
+	    key_lines[2] = MESG(975); key_lines[3] = MESG(976);
+	    key_lines[4] = MESG(977); key_lines[5] = MESG(978);
+	    key_lines[6] = MESG(979); key_lines[7] = MESG(980);
+	    for (i = 0; i < 8; i++)
+		plat_pane_line(19 + i, key_lines[i], PLAT_CAT_LIST);
+	}
+	plat_pane_line(27, "", PLAT_CAT_STATUS);
+	plat_pane_line(28, slime_mode ? MESG(958) : "",
+		       PLAT_CAT_STATUS);
+	plat_pane_line(29, "", PLAT_CAT_STATUS);
+	plat_pane_line(30, "", PLAT_CAT_STATUS);
+	log_redraw();
+	st_lvl = level;
+	st_pur = purse;
+	st_hp = pstats.s_hpt;
+	st_str = pstats.s_str;
+	st_exp = pstats.s_exp;
+	st_ac = (cur_armor != NULL ? cur_armor->o_ac
+		 : pstats.s_arm);
+	st_hungry = hungry_state;
+	return;
+    }
 
     getyx(stdscr, oy, ox);
     if (st_hp != max_hp)
@@ -698,6 +1067,12 @@ register char ch;
 	for (;;)
 	{
 	    plat_key_wait(&key);
+	    if (plat_pane_active() &&
+		(key.scan == PLAT_SCAN_ROLLUP ||
+		 key.scan == PLAT_SCAN_ROLLDOWN)) {
+		log_scroll(key.scan == PLAT_SCAN_ROLLUP ? 1 : -1);
+		continue;
+	    }
 	    if (key.scan < 0x80 && key.code == ' ')
 		break;
 	}

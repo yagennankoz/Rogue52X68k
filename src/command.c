@@ -88,9 +88,15 @@ command()
 	    else if (count) ch = countch;
 	    else
 	    {
+		x68k_log_seen();    /* pane log read up to here */
 		ch = readchar();
-		if (mpos != 0 && !running)	/* Erase message if its there */
-		    msg(MESG(12));
+		/* Erase the standing message, keeping it in
+		 * the pane log.  Unconditional: mpos can be 0
+		 * while a message still stands (prompt-answer
+		 * paths clear it), and gating on it lost the
+		 * latest message without recording it. */
+		x68k_log_commit();
+		msg(MESG(12));
 	    }
 	}
 	else
@@ -434,6 +440,7 @@ help()
     register int helpch;
     register int cnt;
 
+    x68k_log_prompt();
     msg(MESG(27));
     helpch = readchar();
     mpos = 0;
@@ -462,6 +469,7 @@ help()
      * Then wait before we return to command mode
      */
     wclear(hw);
+    plat_wset_cat(hw, PLAT_CAT_LIST);
     cnt = 0;
     while (strp->h_ch)
     {
@@ -487,6 +495,7 @@ identify()
 {
     register char ch, *str;
 
+    x68k_log_prompt();
     msg(MESG(31));
     ch = readchar();
     mpos = 0;
@@ -608,9 +617,11 @@ call()
 	msg(MESG(58));
 	return;
     }
+    x68k_log_prompt();
     if (!terse)
 	addmsg(MESG(59));
     msg(MESG(60), elsewise);
+    x68k_log_prompt();
     if (terse)
 	msg(MESG(61));
     else

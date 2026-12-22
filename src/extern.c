@@ -81,6 +81,8 @@ char _level[MAXLINES*MAXCOLS];		/* Level map */
 char _flags[MAXLINES*MAXCOLS];		/* Flags for each space on the map */
 unsigned char _pnum[MAXLINES*MAXCOLS];	/* Passage numbers */
 bool wide;				/* wide option (persisted) */
+bool pane_opt;			/* pane display option (persisted;
+				   display only, non-wide games) */
 int wide_mode;				/* current game's mode: 0 normal, 1 wide */
 int nrooms = 9;				/* rooms on a level: 9 or 16 */
 int grid_n = 3;				/* room grid: 3x3 or 4x4 */

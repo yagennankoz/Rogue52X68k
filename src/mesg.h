@@ -982,8 +982,38 @@ extern char mesg_pool[];
 #define MESG_OFF_958 50912	/* ranking mode: slime */
 #define MESG_OFF_959 50976	/* ranking mode: wide+slime */
 
-#define MESG_COUNT 959
-#define MESG_POOL_SIZE 51040
+#define MESG_OFF_960 51040	/* pane */
+#define MESG_OFF_961 51104	/* pane */
+#define MESG_OFF_962 51168	/* pane */
+#define MESG_OFF_963 51232	/* pane */
+#define MESG_OFF_964 51296	/* pane */
+#define MESG_OFF_965 51360	/* pane */
+#define MESG_OFF_966 51424	/* pane */
+#define MESG_OFF_967 51488	/* pane */
+#define MESG_OFF_968 51552	/* pane */
+#define MESG_OFF_969 51616	/* pane */
+#define MESG_OFF_970 51680	/* pane */
+#define MESG_OFF_971 51744	/* pane */
+#define MESG_OFF_972 51808	/* pane */
+#define MESG_OFF_973 51872	/* pane */
+#define MESG_OFF_974 51936	/* pane */
+#define MESG_OFF_975 52000	/* pane */
+#define MESG_OFF_976 52064	/* pane */
+#define MESG_OFF_977 52128	/* pane */
+#define MESG_OFF_978 52192	/* pane */
+#define MESG_OFF_979 52256	/* pane */
+#define MESG_OFF_980 52320	/* pane */
+#define MESG_OFF_981 52384	/* pane */
+#define MESG_OFF_982 52448	/* pane */
+#define MESG_OFF_983 52512	/* pane */
+#define MESG_OFF_984 52576	/* pane */
+#define MESG_OFF_985 52640	/* pane */
+#define MESG_OFF_986 52704	/* pane */
+#define MESG_OFF_987 52768	/* pane */
+#define MESG_OFF_988 52832	/* pane */
+
+#define MESG_COUNT 988
+#define MESG_POOL_SIZE 52896
 
 /* Default definition file, looked up in the current directory.
  * The option system can select another file; this is

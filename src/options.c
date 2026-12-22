@@ -60,15 +60,17 @@ OPTION	optlist[] = {
     {"color",	 MESG(877),
 		(int *) color_file_name, put_str,	get_str		},
     {"wide",	 MESG(894),
-		(int *) &wide,		put_bool,	get_bool	}
+		(int *) &wide,		put_bool,	get_bool	},
+    {"pane",	 MESG(960),
+		(int *) &pane_opt,	put_bool,	get_bool	}
 };
 
 /*
  * option:
  *	Set options from the terminal.
  *
- * A selectable-list screen covering thirteen
- * items (a-m): each row is
+ * A selectable-list screen covering fourteen
+ * items (a-n): each row is
  * lettered, a letter toggles a boolean in place or opens a
  * string edit on the message line (msg(prompt) + edit_str on
  * stdscr: the current value is shown for editing, BS erases,
@@ -76,7 +78,7 @@ OPTION	optlist[] = {
  * Values are
  * yes/no.  Only lowercase letters are accepted; anything
  * else just redraws.  Persistence covers all
- * thirteen items.  Mono applies at
+ * fourteen items.  Mono applies at
  * once on toggle; the message/colour definitions are reloaded
  * on every leaving (so same-name file edits apply),
  * and the option-file write-back happens on leaving if any
@@ -178,6 +180,7 @@ option()
 	if (op->o_getfunc == get_str)
 	{
 	    mpos = 0;
+	    x68k_log_prompt();
 	    msg(op->o_prompt);
 	    edit_str((char *) op->o_opt, stdscr, TRUE);
 	    mpos = 0;	/* the answered prompt must not gate
@@ -257,7 +260,8 @@ option()
 	&& strcmp(whoami, MESG(5)) == 0;
     if (mesg_load(mesg_file_name) < 0)
     {
-	sprintf(errors[nerrors++], MESG(878), mesg_file_name);
+	plat_format(errors[nerrors++], MAXSTR + 32, MESG(878),
+		    mesg_file_name);
 	if (strcmp(mesg_file_name, snap.mesg) != 0) {
 	    /* put back the previous name and its explicit
 	     * state together, so the value and the option
@@ -269,6 +273,7 @@ option()
     else
     {
 	x68k_status_reset();	/* status line in new language */
+	x68k_log_clear();	/* log in the old language */
 	if (!optfile_fruit_explicit())
 	    strcpy(fruit, MESG(2));
 	if (name_is_default)
@@ -276,14 +281,16 @@ option()
     }
     if (color_load(color_file_name) < 0)
     {
-	sprintf(errors[nerrors++], MESG(878), color_file_name);
+	plat_format(errors[nerrors++], MAXSTR + 32, MESG(878),
+		    color_file_name);
 	if (strcmp(color_file_name, snap.color) != 0) {
 	    strcpy(color_file_name, snap.color);
 	    optfile_color_set_explicit(snap.color_explicit);
 	}
     }
     if (opt_snapshot_changed(&snap) && optfile_save() < 0)
-	sprintf(errors[nerrors++], MESG(879), OPTFILE_NAME);
+	plat_format(errors[nerrors++], MAXSTR + 32, MESG(879),
+		    OPTFILE_NAME);
     if (nerrors)
     {
 	opt_draw_list(errors, nerrors, FALSE);
@@ -325,7 +332,20 @@ option()
 		break;
 	}
     }
+    /* pane is display only: apply it at once on leaving
+     * (no restart question; wide games ignore it).  The
+     * geometry switch clears the screen, so force a full
+     * redraw of the game screen behind this list. */
+    if (!wide_mode &&
+	(pane_opt != 0) != (plat_pane_active() != 0))
+    {
+	plat_set_geometry(pane_opt ? PLAT_GEOM_PANE
+				   : PLAT_GEOM_NORMAL);
+	x68k_status_reset();
+	status();
+    }
     clearok(curscr, TRUE);
+    x68k_log_discard();
     msg("");    /* erase any string-edit prompt left on row 0 */
     after = FALSE;
 }
@@ -728,8 +748,7 @@ int allow_empty;
     char buf[MAXSTR];
 
     getyx(win, oy, ox);
-    strncpy(buf, opt, MAXSTR - 1);
-    buf[MAXSTR - 1] = '\0';
+    plat_strlcpy(buf, sizeof(buf), opt);
     retval = edit_line(buf, win, FALSE, NULL);
     if (retval == NORM
 	&& (allow_empty || buf[strspn(buf, " \t")] != '\0'))

@@ -35,7 +35,7 @@ ROGUE52 --no-wide 12345
 ROGUE52 --score --wide
 ```
 
-- Boolean options (`terse`, `slime`, `jump`, `step`, `askme`, `passgo`, `mono`, `wide`) can be given bare (`--wide` means on, `--no-wide` means off) or with a value (`wide=true`; values are `true`/`false`, `yes`/`no`, `on`/`off`, `t`/`f`, `1`/`0`).
+- Boolean options (`terse`, `slime`, `jump`, `step`, `askme`, `passgo`, `mono`, `wide`, `pane`) can be given bare (`--wide` means on, `--no-wide` means off) or with a value (`wide=true`; values are `true`/`false`, `yes`/`no`, `on`/`off`, `t`/`f`, `1`/`0`).
 - String options (`name`, `fruit`, `file`, `mesg`, `color`) take the `name=alice` form. An empty value (`--name=`) unsets the option for this run, restoring the default name or file name.
 - Leading `--` or `-` is optional. If an option is given more than once, the last one wins.
 - **Command-line options override `ROGUE52.OPT` but are not written back to it**; they apply to this run only. Changing such an option on the options screen saves the change to the OPT file as usual.
@@ -45,7 +45,7 @@ ROGUE52 --score --wide
 
 ## The screen
 
-The normal screen is 80x24 characters; wide mode (see "Options") is 96x31, with a 4x4 grid of rooms instead of 3x3 and correspondingly more monsters, items, and traps. In both modes the top line is the message line, the dungeon occupies the middle, and the bottom line is the status line. The display is in colour; the `mono` option switches to monochrome with reverse video and bold only, ignoring the colour definitions.
+The normal screen is 80x24 characters; wide mode (see "Options") is 96x31, with a 4x4 grid of rooms instead of 3x3 and correspondingly more monsters, items, and traps. In both modes the top line is the message line, the dungeon occupies the middle, and the bottom line is the status line. With the `pane` option, a non-wide game also uses a 96x31 screen: the dungeon stays 3x3 in the left 80 columns, status (one item per row), equipment and key help are fixed in the right 16 columns, there is no message line at the top -- the map starts at the top of the screen, a 7-line message log sits at the bottom left (the latest message is at the bottom of the log from the start and does not move on the next keypress), and the bottom line below the log is for prompts only (direction, item choice, --More--) (ROLL UP/DOWN pages through past messages, and there is no --More-- wait while messages fit in the log). Pane is display only -- no ranking division is added -- and is ignored in wide mode. The display is in colour; the `mono` option switches to monochrome with reverse video and bold only, ignoring the colour definitions.
 
 ### Map symbols
 
@@ -458,7 +458,7 @@ Hit points also return on their own during quiet turns away from combat. The int
 
 ## Options (`o`)
 
-Press `o` for the options screen. Each item is lettered; pressing its letter toggles a yes/no item in place, or opens a text edit for a string item showing its current value, with a vertical caret bar between characters at the insertion point (cursor keys move, typing inserts at the cursor, BS deletes left of the cursor, DEL deletes at the cursor, HOME/Ctrl-A and Ctrl-E go to the start/end, Ctrl-U clears, RETURN confirms, ESC cancels; full-width characters and halfwidth kana can be typed, and editing moves one full-width character at a time). SPACE or ESC leaves the screen. Changes take effect in the current game at once, and all thirteen settings persist in `ROGUE52.OPT`, so they are in force again at the next startup. An existing `ROGUE52.OPT` takes precedence over the defaults below.
+Press `o` for the options screen. Each item is lettered; pressing its letter toggles a yes/no item in place, or opens a text edit for a string item showing its current value, with a vertical caret bar between characters at the insertion point (cursor keys move, typing inserts at the cursor, BS deletes left of the cursor, DEL deletes at the cursor, HOME/Ctrl-A and Ctrl-E go to the start/end, Ctrl-U clears, RETURN confirms, ESC cancels; full-width characters and halfwidth kana can be typed, and editing moves one full-width character at a time). SPACE or ESC leaves the screen. Changes take effect in the current game at once, and all fourteen settings persist in `ROGUE52.OPT`, so they are in force again at the next startup. An existing `ROGUE52.OPT` takes precedence over the defaults below.
 
 | Option | Meaning | Default |
 |---|---|---|
@@ -474,6 +474,7 @@ Press `o` for the options screen. Each item is lettered; pressing its letter tog
 | mesg | Message definition file name; the current value is shown for editing; erasing it all and pressing RETURN unsets it, removes its line from `ROGUE52.OPT`, and restores the default | MESG_E.TXT |
 | color | Colour definition file name; the current value is shown for editing; erasing it all and pressing RETURN unsets it, removes its line from `ROGUE52.OPT`, and restores the default | COLOR.TXT |
 | wide | Wide mode: 96x31 display with a 4x4 room grid, and its own ranking | off |
+| pane | Pane display: even in non-wide games the screen is 96x31, with status (one item per row), equipment and key help fixed in the right 16 columns a 7-line message log at the bottom left (latest message at its bottom from the start) and a prompt-only bottom line (no message line at the top; ROLL UP/DOWN pages through past messages). The dungeon stays 3x3 and no ranking division is added; ignored in wide mode. Toggling applies at once | off |
 | slime | Replace the S-slot snake with the PC Rogue (Epyx) slime. Changing it asks whether to restart at once; answering No applies it from the next game (the current game keeps its monsters). Rankings are kept separately for normal / wide / slime / wide+slime, judged by the mode at the start of the game (the mode is recorded in the save, so a restored game returns to its saved division) | off |
 
 Leaving the options screen reloads the message and colour definitions every time, whether or not the file names changed, so you can edit a definition file in place, step into the options screen and back out, and see the result immediately. If a definition file cannot be opened, the definitions currently in force are kept and an error is shown on the options screen. Changing `wide` or `slime` asks whether to restart at once in the new mode; answering No keeps the current game in its old mode and applies the change from the next game instead. Mono applies the moment it is toggled.
@@ -482,7 +483,7 @@ Leaving the options screen reloads the message and colour definitions every time
 
 ### Message definitions (MESG_E.TXT / MESG_J.TXT)
 
-888 messages are defined outside the program, numbered up to 959 with unused numbers left as gaps. The format is a section heading followed by numbered definitions:
+917 messages are defined outside the program, numbered up to 988 with unused numbers left as gaps. The format is a section heading followed by numbered definitions:
 
 ```
 [section]
@@ -570,6 +571,6 @@ F10 toggles wizard mode; there is no password. Entering it announces itself and 
 
 - The careful run (Ctrl + direction) is an addition of this port; the plain run and `f` are as in the original. Runs and count repetitions stop when another key is pressed, and that key is consumed rather than queued as the next command.
 - Item letters are fixed per item and preserved across saving and restoring, and `*` in an item prompt selects directly from the list. The original reassigned letters as the pack changed and only displayed the list.
-- The options screen is a lettered list; all thirteen options persist in `ROGUE52.OPT`. The `askme` and `passgo` defaults are on, where the original had them off; a saved setting overrides the default.
+- The options screen is a lettered list; all fourteen options persist in `ROGUE52.OPT`. The `askme` and `passgo` defaults are on, where the original had them off; a saved setting overrides the default.
 - The nine renamed monsters (evil eye, flytrap, incorpreaper, mockling, primewyrm, quillimp, rust-beetle, ur-vile, xenophage) differ in name only.
 - Input polls the key matrix and there is no typeahead: a very short tap during processing, or fast pasting, can be dropped. Press keys deliberately, and hold a key briefly if a tap seems to have been missed. Text input (name, call naming, string options) is the exception: it reads the key queue, so full-width characters, halfwidth kana, and FEP conversion results are accepted there.

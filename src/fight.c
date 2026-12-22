@@ -444,13 +444,13 @@ bool upper;
 
     *tbuf = '\0';
     if (who == 0)
-	strcpy(tbuf, MESG(615));
+	plat_strlcpy(tbuf, sizeof(tbuf), MESG(615));
     else if (on(player, ISBLIND))
-	strcpy(tbuf, MESG(616));
+	plat_strlcpy(tbuf, sizeof(tbuf), MESG(616));
     else
     {
-	strcpy(tbuf, MESG(617));
-	strcat(tbuf, who);
+	plat_strlcpy(tbuf, sizeof(tbuf), MESG(617));
+	plat_strlcat(tbuf, sizeof(tbuf), who);
     }
     /* ASCII only.  toupper() on a Shift_JIS lead
      * byte (e.g. the first byte of a Japanese monster name,
@@ -474,8 +474,8 @@ register char *er, *ee;
      * static buffer, so copy both names out first. */
     char erbuf[MAXSTR], eebuf[MAXSTR];
 
-    strcpy(erbuf, prname(er, TRUE));
-    strcpy(eebuf, prname(ee, FALSE));
+    plat_strlcpy(erbuf, sizeof(erbuf), prname(er, TRUE));
+    plat_strlcpy(eebuf, sizeof(eebuf), prname(ee, FALSE));
     if (terse)
 	addmsg(MESG(896), erbuf);
     else
@@ -498,8 +498,8 @@ register char *er, *ee;
 {
     char erbuf[MAXSTR], eebuf[MAXSTR];
 
-    strcpy(erbuf, prname(er, TRUE));
-    strcpy(eebuf, prname(ee, FALSE));
+    plat_strlcpy(erbuf, sizeof(erbuf), prname(er, TRUE));
+    plat_strlcpy(eebuf, sizeof(eebuf), prname(ee, FALSE));
     if (terse)
 	addmsg(MESG(901), erbuf);
     else
@@ -608,7 +608,7 @@ register char *mname;
      * gives "the <monster>" / "it" when blind. */
     char eebuf[MAXSTR];
 
-    strcpy(eebuf, prname(mname, FALSE));
+    plat_strlcpy(eebuf, sizeof(eebuf), prname(mname, FALSE));
     if (weap->o_type == WEAPON)
 	msg(MESG(906), w_names[weap->o_which], eebuf);
     else
@@ -625,7 +625,7 @@ register char *mname;
 {
     char eebuf[MAXSTR];
 
-    strcpy(eebuf, prname(mname, FALSE));
+    plat_strlcpy(eebuf, sizeof(eebuf), prname(mname, FALSE));
     if (weap->o_type == WEAPON)
 	msg(MESG(908), w_names[weap->o_which], eebuf);
     else
@@ -730,7 +730,7 @@ bool pr;
     {
 	char eebuf[MAXSTR];
 
-	strcpy(eebuf, prname(monst_name(tp), FALSE));
+	plat_strlcpy(eebuf, sizeof(eebuf), prname(monst_name(tp), FALSE));
 	remove_mon(&tp->t_pos, tp, TRUE);
 	if (pr)
 	{

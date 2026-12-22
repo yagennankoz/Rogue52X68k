@@ -89,6 +89,7 @@ quaff()
 
 		show = FALSE;
 		wclear(hw);
+		plat_wset_cat(hw, PLAT_CAT_LIST);
 		for (tp = lvl_obj; tp != NULL; tp = next(tp))
 		{
 		    if (is_magic(tp))

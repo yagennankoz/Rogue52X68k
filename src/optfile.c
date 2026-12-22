@@ -56,6 +56,7 @@ static struct opt_item opt_items[] = {
     { "mesg",   OPT_STR,  0, mesg_file_name },
     { "color",  OPT_STR,  0, color_file_name },
     { "wide",   OPT_BOOL, &wide,        0 },
+    { "pane",   OPT_BOOL, &pane_opt,    0 },
 };
 #define OPT_ITEM_COUNT (sizeof opt_items / sizeof opt_items[0])
 
@@ -179,6 +180,7 @@ void opt_snapshot_take(struct opt_snapshot *snap)
     snap->passgo = passgo;
     snap->mono = mono;
     snap->wide = wide;
+    snap->pane = pane_opt;
     snap->fruit_explicit = fruit_explicit;
     snap->name_explicit = name_explicit;
     snap->file_explicit = file_explicit;
@@ -197,6 +199,7 @@ int opt_snapshot_changed(const struct opt_snapshot *snap)
 	|| snap->jump != jump || snap->step != slow_invent
 	|| snap->askme != askme || snap->passgo != passgo
 	|| snap->mono != mono || snap->wide != wide
+	|| snap->pane != pane_opt
 	|| snap->fruit_explicit != fruit_explicit
 	|| snap->name_explicit != name_explicit
 	|| snap->file_explicit != file_explicit
@@ -446,7 +449,7 @@ static int optfile_create(void)
  * Startup parameters override the option file for this
  * process only:
  *
- *   ROGUE52 [--]key=value ...   any of the thirteen options
+ *   ROGUE52 [--]key=value ...   any of the fourteen options
  *   ROGUE52 --wide --no-slime   bare boolean = true,
  *                               no- prefix = false
  *   ROGUE52 12345               fixed seed (unscored), as
@@ -526,7 +529,7 @@ static void print_usage(void)
 	"                the wide/slime division in force, so\r\n"
 	"                --score --wide shows the wide board)\r\n"
 	"  -h, --help    this usage\r\n"
-	"booleans: terse slime jump step askme passgo mono wide\r\n"
+	"booleans: terse slime jump step askme passgo mono wide pane\r\n"
 	"          values true/false, yes/no, on/off, t/f, 1/0\r\n"
 	"strings:  name fruit file mesg color\r\n"
 	"          --name=alice --mesg=MESG_J.TXT; empty value\r\n"

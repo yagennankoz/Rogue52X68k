@@ -26,7 +26,7 @@
 extern bool	after, amulet, askme, door_stop, slime_opt,
 		firstmove, in_shell, jump, mono, noscore, p_know[], passgo,
 		playing, r_know[], running, s_know[], save_msg,
-		slow_invent, terse, wide, wizard, ws_know[];
+		slow_invent, terse, wide, pane_opt, wizard, ws_know[];
 
 extern unsigned char _pnum[];	/* passage-number plane */
 extern char	_flags[], _level[], *a_names[], color_file_name[],

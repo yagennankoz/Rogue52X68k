@@ -246,7 +246,8 @@ int type;
 	     list->o_type == RING || list->o_type == STICK)))
 		continue;
 	n_objs++;
-	sprintf(inv_temp, MESG(572), fixed ? pack_char(list) : ch);
+	plat_format(inv_temp, sizeof(inv_temp), MESG(572),
+		    fixed ? pack_char(list) : ch);
 	add_line(inv_temp, inv_name(list, FALSE));
     }
     if (n_objs == 0)
@@ -349,6 +350,7 @@ int type;
 	    ch = readchar();
 	    clearok(curscr, TRUE);
 	    wclear(hw);
+	    plat_wset_cat(hw, PLAT_CAT_LIST);
 	    if (ch == ESCAPE || ch == CTRL('G'))
 		return ESCAPE;
 	    if (ch >= 'a' && ch <= 'z')
@@ -413,6 +415,7 @@ picky_inven()
 	msg(MESG(583), pack_char(pack), inv_name(pack, FALSE));
     else
     {
+	x68k_log_prompt();
 	msg(terse ? MESG(580) : MESG(581));
 	mpos = 0;
 	if ((mch = readchar()) == ESCAPE)
@@ -462,6 +465,7 @@ int type;
 	{
 	    if (need_prompt)
 	    {
+		x68k_log_prompt();
 		if (!terse)
 		    addmsg(MESG(587));
 		addmsg(purpose);
@@ -478,6 +482,7 @@ int type;
 	    if (ch == ESCAPE || ch == CTRL('G'))
 	    {
 		after = FALSE;
+		x68k_log_discard();
 		msg("");
 		return NULL;
 	    }
@@ -493,6 +498,7 @@ int type;
 		if (sel == ESCAPE)
 		{
 		    after = FALSE;
+		    x68k_log_discard();
 		    msg("");
 		    return NULL;
 		}
@@ -508,6 +514,7 @@ int type;
 		    break;
 	    if (obj == NULL)
 	    {
+		x68k_log_prompt(); /* error stands as prompt */
 		msg(MESG(889), unctrl(ch));
 		continue;
 	    }

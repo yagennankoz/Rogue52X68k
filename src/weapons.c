@@ -209,9 +209,12 @@ register char type;
 {
     static char numbuf[10];
 
-    sprintf(numbuf, MESG(721), n1 < 0 ? MESG(722) : MESG(723), n1);
+    plat_format(numbuf, sizeof(numbuf), MESG(721),
+		n1 < 0 ? MESG(722) : MESG(723), n1);
     if (type == WEAPON)
-	sprintf(&numbuf[strlen(numbuf)], MESG(724), n2 < 0 ? MESG(725) : MESG(726), n2);
+	plat_format(&numbuf[strlen(numbuf)],
+		    (int)(sizeof(numbuf) - strlen(numbuf)),
+		    MESG(724), n2 < 0 ? MESG(725) : MESG(726), n2);
     return numbuf;
 }
 

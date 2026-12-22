@@ -116,13 +116,13 @@ register bool drop;
 #endif
     }
     if (obj == cur_armor)
-	strcat(prbuf, MESG(537));
+	plat_strlcat(prbuf, 256, MESG(537));
     if (obj == cur_weapon)
-	strcat(prbuf, MESG(538));
+	plat_strlcat(prbuf, 256, MESG(538));
     if (obj == cur_ring[LEFT])
-	strcat(prbuf, MESG(539));
+	plat_strlcat(prbuf, 256, MESG(539));
     else if (obj == cur_ring[RIGHT])
-	strcat(prbuf, MESG(540));
+	plat_strlcat(prbuf, 256, MESG(540));
     /* ASCII only: a Shift_JIS lead byte is not a letter
      * here (and is negative as a signed char). */
     if (drop && prbuf[0] >= 'A' && prbuf[0] <= 'Z')
@@ -390,6 +390,7 @@ discovered()
 
     do {
 	disc_list = FALSE;
+	x68k_log_prompt();
 	if (!terse)
 	    addmsg(MESG(549));
 	addmsg(MESG(550));
@@ -522,6 +523,7 @@ char *fmt, *arg;
     if (line_cnt == 0)
     {
 	    wclear(hw);
+	    plat_wset_cat(hw, PLAT_CAT_LIST);
 	    if (slow_invent)
 		mpos = 0;
     }
@@ -540,6 +542,7 @@ char *fmt, *arg;
 	    wait_for(' ');
 	    clearok(curscr, TRUE);
 	    wclear(hw);
+	    plat_wset_cat(hw, PLAT_CAT_LIST);
 	    newpage = TRUE;
 	    line_cnt = 0;
 	}
@@ -594,7 +597,7 @@ register char type;
 	    when RING: tystr = MESG(565);
 	    when STICK: tystr = MESG(566);
 	}
-	sprintf(sp, MESG(567), tystr);
+	plat_format(sp, (int)(256 - (sp - prbuf)), MESG(567), tystr);
     }
     return prbuf;
 }

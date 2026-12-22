@@ -99,7 +99,13 @@ void x68k_apply_mode(int mode)
     slime_mode = (mode & 2) ? 1 : 0;
     grid_n = wide_mode ? 4 : 3;
     nrooms = grid_n * grid_n;
-    plat_set_geometry(wide_mode);
+    /* pane is display only: it never enters the ranking
+     * division or the save, and wide games keep the wide
+     * geometry whether pane is on or not */
+    plat_set_geometry(wide_mode ? PLAT_GEOM_WIDE
+		      : pane_opt ? PLAT_GEOM_PANE
+				 : PLAT_GEOM_NORMAL);
+    plat_pane_show(0);   /* status() shows it in game */
 }
 
 /*
@@ -291,6 +297,7 @@ char **argv;
      * and exit without starting a game */
     if (optfile_show_score())
     {
+	plat_pane_show(0);
 	x68k_show_ranking();
 	endwin();
 	return 0;
@@ -307,6 +314,7 @@ char **argv;
 	 * first iteration may still be overridden by a
 	 * restored save's recorded mode. */
 	x68k_apply_mode((wide ? 1 : 0) | (slime_opt ? 2 : 0));
+	x68k_log_clear();
 	reset_state();
 	if (first && have_arg_seed)
 	    noscore = TRUE;	/* fixed seed, no record */
@@ -364,7 +372,14 @@ char **argv;
 	 * greeting is then posted as the first message below. */
 	clear();
 	plat_wset_cat(stdscr, PLAT_CAT_MSG);
-	mvprintw(0, 0, MESG(6), whoami);
+	{
+	    /* a user definition can make the greeting wider
+	     * than the screen; cut it at the row width instead
+	     * of wrapping it onto the map row */
+	    char buf[97];
+	    plat_format(buf, COLS, MESG(6), whoami);
+	    mvaddstr(0, 0, buf);
+	}
 	refresh();
 	init_player();
 	init_things();
@@ -458,9 +473,15 @@ quit()
     register int oy, ox;
 
     getyx(curscr, oy, ox);
+    x68k_log_prompt();
     msg(MESG(9));
     if (readchar() == 'y')
     {
+	plat_pane_show(0);   /* full-screen text, as in rip.c:
+				otherwise the quit message lands
+				on the map and the press-space
+				line (logical status row) is
+				skipped by the pane shift */
 	plat_set_auto_map_cat(FALSE);
 	clear();
 	plat_set_text_rows(stdscr, 1UL << (LINES - 2));
@@ -475,8 +496,8 @@ quit()
     }
     else
     {
-	move(0, 0);
-	clrtoeol();
+	x68k_log_discard();
+	msg("");	/* erase the prompt; do not log it */
 	status();
 	move(oy, ox);
 	refresh();

@@ -393,8 +393,10 @@ get_dir()
     register char *prompt;
     register bool gotit;
 
-    if (!terse)
+    if (!terse) {
+	x68k_log_prompt();
 	msg(prompt = MESG(704));
+    }
     else
 	prompt = MESG(705);
     do
@@ -411,9 +413,10 @@ get_dir()
 	    when 'u': case'U': delta.y = -1; delta.x =  1;
 	    when 'b': case'B': delta.y =  1; delta.x = -1;
 	    when 'n': case'N': delta.y =  1; delta.x =  1;
-	    when ESCAPE: x68k_dir_input(FALSE); msg(""); return FALSE;
+	    when ESCAPE: x68k_dir_input(FALSE); x68k_log_discard(); msg(""); return FALSE;
 	    otherwise:
 		mpos = 0;
+		x68k_log_prompt();
 		msg(prompt);
 		gotit = FALSE;
 	}
@@ -426,6 +429,7 @@ get_dir()
 	    delta.x = rnd(3) - 1;
 	} while (delta.y == 0 && delta.x == 0);
     mpos = 0;
+    x68k_log_discard();
     msg("");	/* erase the direction prompt at once */
     return TRUE;
 }
@@ -468,6 +472,7 @@ register char **guess;
     }
     else if (!know && askme && *guess == NULL)
     {
+	x68k_log_prompt();
 	msg(terse ? MESG(706) : MESG(707));
 	if (get_str(prbuf, stdscr) == NORM)
 	{

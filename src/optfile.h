@@ -4,10 +4,11 @@
  *
  * Options live in a dedicated text file (ROGUE52.OPT in the
  * current directory), one "key = value" per line.  All
- * thirteen options are persisted: the original nine
+ * fourteen options are persisted: the original nine
  * (terse/jump/step/askme/passgo, name/fruit/file), the
  * monochrome switch (mono), the message / colour definition
- * file names (mesg/color) and the wide mode switch (wide).
+ * file names (mesg/color), the wide mode switch (wide)
+ * and the pane display switch (pane).
  *
  * Saving rewrites only the value part of known-key lines;
  * comments, unknown lines and line order are preserved, and
@@ -46,7 +47,7 @@
  * the options screen (and for reverting a definition file name
  * that cannot be opened). */
 struct opt_snapshot {
-    int terse, slime, jump, step, askme, passgo, mono, wide;
+    int terse, slime, jump, step, askme, passgo, mono, wide, pane;
     int fruit_explicit;
     int name_explicit;
     int file_explicit;

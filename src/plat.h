@@ -129,13 +129,46 @@ extern int LINES, COLS;
 /* lifecycle */
 int plat_init(void);		/* 0 on success */
 void plat_shutdown(void);	/* restore console size/palette/cursor */
-/* Select normal (80x24) or wide (96x31), both at (0,0)
- * geometry.  Sets LINES/COLS; if the display is already up,
- * reconfigures the console region, clears the whole visible
- * text area and invalidates the shadow (next refresh is a
- * full redraw).  Window cell buffers keep their contents;
- * callers clear/redraw as needed. */
-void plat_set_geometry(int wide);
+/* Select the display geometry, all at (0,0):
+ *   0 = normal: logical and physical 80x24
+ *   1 = wide:   logical and physical 96x31 (4x4 dungeon)
+ *   2 = pane:   logical 80x24 (3x3 dungeon) on a
+ *               physical 96x31 screen, with no message
+ *               row at the top: while the pane is shown
+ *               the map rows 1..22 draw at physical rows
+ *               0..21, row 22 is the log separator, rows
+ *               23..29 the log lines (the latest
+ *               message at the bottom) and row 30 the
+ *               prompt line (logical row 0); the right 16 columns (rows
+ *               0..30) are the status pane.  The logical
+ *               row 23 (status line) is not drawn;
+ *               status lives in the right pane.  Hidden
+ *               pane (full-screen text) and the scratch
+ *               window draw unshifted.
+ * Sets LINES/COLS to the logical geometry; if the display
+ * is already up, reconfigures the console region, clears
+ * the whole visible text area and invalidates the shadow
+ * (next refresh is a full redraw).  Window cell buffers
+ * keep their contents; callers clear/redraw as needed. */
+#define PLAT_GEOM_NORMAL 0
+#define PLAT_GEOM_WIDE   1
+#define PLAT_GEOM_PANE   2
+void plat_set_geometry(int mode);
+int plat_pane_active(void);   /* pane geometry selected */
+int plat_pane_shown(void);    /* pane overlay visible now */
+/* Pane content: written by the game layer, drawn by
+ * wrefresh() over the physical area outside the logical
+ * 80x24 window.  plat_pane_line() writes one right-pane
+ * row (0..30, 16 columns, Shift_JIS aware, truncated);
+ * plat_pane_log_line() writes one log row (0..6) and
+ * plat_pane_log_sep() the row-22 separator.  The pane is
+ * hidden (blanked) while plat_pane_show(0) is in force,
+ * for full-screen text such as the tombstone/ranking. */
+void plat_pane_line(int row, const char *str, int cat);
+void plat_pane_log_line(int row, const char *str, int cat);
+void plat_pane_log_sep(const char *str, int cat);
+void plat_pane_sep(int row, const char *str, int cat);
+void plat_pane_show(int on);
 void plat_invalidate(void);	/* force full redraw on next refresh */
 int plat_last_diff(void);	/* cells redrawn by last refresh (debug) */
 /* Auto colour category for map-row cells written through the plain
@@ -295,6 +328,10 @@ int echo(void);
  * message definition can choose the argument order) */
 int plat_vformat(char *buf, int size, const char *fmt, va_list ap);
 int plat_format(char *buf, int size, const char *fmt, ...);
+/* bounded copy/append for definition-file strings: truncation
+ * never leaves a dangling Shift_JIS lead byte */
+void plat_strlcpy(char *dst, int size, const char *src);
+void plat_strlcat(char *dst, int size, const char *src);
 int wprintw(WINDOW *win, const char *fmt, ...);
 int printw(const char *fmt, ...);
 int mvwprintw(WINDOW *win, int y, int x, const char *fmt, ...);
@@ -339,6 +376,8 @@ struct plat_key {
 #define PLAT_SCAN_KP_0   0x4f
 #define PLAT_SCAN_KP_COMMA 0x50
 #define PLAT_SCAN_KP_DOT 0x51
+#define PLAT_SCAN_ROLLUP 0x38
+#define PLAT_SCAN_ROLLDOWN 0x39
 #define PLAT_SCAN_F10    0x6c	/* function key F10 (char code 0) */
 #define PLAT_SCAN_SHIFT  0x70
 #define PLAT_SCAN_CTRL   0x71

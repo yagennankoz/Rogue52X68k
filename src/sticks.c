@@ -439,8 +439,8 @@ register THING *obj;
     if (!(obj->o_flags & ISKNOW))
 	buf[0] = '\0';
     else if (terse)
-	sprintf(buf, MESG(809), obj->o_charges);
+	plat_format(buf, sizeof(buf), MESG(809), obj->o_charges);
     else
-	sprintf(buf, MESG(810), obj->o_charges);
+	plat_format(buf, sizeof(buf), MESG(810), obj->o_charges);
     return buf;
 }

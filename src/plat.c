@@ -3,7 +3,8 @@
 /* plat.c - X68000 platform layer (display + input) for Rogue 5.2.
  * See plat.h for the model.
  *
- * Both geometries (normal 80x24 and wide 96x31) sit at the
+ * The geometries (normal 80x24, wide 96x31, and pane:
+ * logical 80x24 on a physical 96x31 screen) sit at the
  * top-left origin (0,0) of the 96x32 text screen.
  */
 #include <string.h>
@@ -12,8 +13,11 @@
 #include "plat.h"
 
 bool _endwin = 1;
-int LINES = 24;			/* effective geometry */
+int LINES = 24;			/* logical geometry */
 int COLS = 80;
+static int plat_geom = PLAT_GEOM_NORMAL;
+static int phys_cols = 80;   /* physical console region */
+static int phys_rows = 24;
 
 /* Physical origin of the game area in the 96x32 screen:
  * both normal 80x24 and wide 96x31 sit at (0,0), with the
@@ -238,6 +242,143 @@ static int phys_hybrid;		/* face layout phys was drawn with */
 static unsigned long phys_text_rows;
 static int phys_mono = -1;	/* monochrome state phys was drawn in */
 static int last_diff;
+
+/* Pane overlay (PLAT_GEOM_PANE): cells for the physical
+ * area outside the logical 80x24 window -- right pane
+ * columns 80..95 rows 0..30, log separator row 22 and
+ * log rows 23..29 columns 0..79.  There is no message
+ * row at the top in pane geometry: while the pane is
+ * shown, the logical window is drawn shifted up one row
+ * (map rows 1..22 at physical rows 0..21) and the
+ * logical message row 0 at physical row 30, below the
+ * log, as the prompt line (real messages go straight
+ * to the bottom of the log; see io.c); the logical
+ * status row 23 is not drawn (the right pane carries
+ * the status).  Full-screen text (pane hidden: name
+ * prompt, tombstone, ranking) and the scratch window
+ * (inventory, options, help) draw unshifted.  The
+ * overlay is drawn by wrefresh() after the logical
+ * window, diffed against pane_phys. */
+static struct plat_cell pane_cell[PLAT_ROWS][PLAT_COLS];
+static struct plat_cell pane_phys[PLAT_ROWS][PLAT_COLS];
+static int pane_phys_valid;
+static int pane_shown = 1;
+
+int plat_pane_active(void) { return plat_geom == PLAT_GEOM_PANE; }
+int plat_pane_shown(void) { return plat_pane_active() && pane_shown; }
+
+/* Physical row for a logical row of win under the pane
+ * shift described above; identity outside it. */
+static int pane_shifted(WINDOW *win)
+{
+    return plat_pane_active() && pane_shown &&
+	win == &stdscr_win && win->hybrid;
+}
+static int phys_row(WINDOW *win, int y)
+{
+    if (!pane_shifted(win))
+	return y;
+    return y == 0 ? 30 : y - 1;
+}
+static int is_sjis_lead(int c);
+
+static void pane_blank_cell(struct plat_cell *c, int cat)
+{
+    c->ch = ' ';
+    c->cat = (unsigned char)cat;
+    c->attr = 0;
+}
+
+/* Write str into pane cells starting at (y,x), at most
+ * width columns, Shift_JIS aware; the rest is blanked. */
+static void pane_write(int y, int x, int width,
+		       const char *str, int cat)
+{
+    int cx = x;
+    const unsigned char *p = (const unsigned char *)str;
+    while (*p && cx < x + width) {
+	int ch;
+	if (is_sjis_lead(*p) && p[1]) {
+	    if (cx >= x + width - 1)
+		break;      /* no room for a wide char */
+	    ch = (*p << 8) | p[1];
+	    p += 2;
+	    pane_cell[y][cx].ch = (unsigned short)ch;
+	    pane_cell[y][cx].cat = (unsigned char)cat;
+	    pane_cell[y][cx].attr = 0;
+	    cx++;
+	    pane_cell[y][cx].ch = 0;    /* continuation */
+	    pane_cell[y][cx].cat = (unsigned char)cat;
+	    pane_cell[y][cx].attr = 0;
+	    cx++;
+	} else {
+	    ch = *p++;
+	    if (ch < 0x20 || ch == 0x7f)
+		ch = '?';
+	    pane_cell[y][cx].ch = (unsigned short)ch;
+	    pane_cell[y][cx].cat = (unsigned char)cat;
+	    pane_cell[y][cx].attr = 0;
+	    cx++;
+	}
+    }
+    while (cx < x + width)
+	pane_blank_cell(&pane_cell[y][cx++], cat);
+}
+
+void plat_pane_line(int row, const char *str, int cat)
+{
+    if (row < 0 || row >= PLAT_ROWS)
+	return;
+    pane_write(row, 80, 16, str, cat);
+}
+
+void plat_pane_log_line(int row, const char *str, int cat)
+{
+    if (row < 0 || row > 6)
+	return;
+    pane_write(23 + row, 0, 80, str, cat);
+}
+
+static void pane_sep_at(int y, int x, int width,
+			const char *str, int cat)
+{
+    /* "--label----..." across width columns */
+    char buf[96];
+    int n = 0, i;
+    const char *p;
+    buf[n++] = '-'; buf[n++] = '-';
+    for (p = str; *p && n < width - 2; p++)
+	buf[n++] = *p;
+    for (i = n; i < width; i++)
+	buf[i] = '-';
+    buf[width] = 0;
+    pane_write(y, x, width, buf, cat);
+}
+
+void plat_pane_log_sep(const char *str, int cat)
+{
+    pane_sep_at(22, 0, 80, str, cat);
+}
+
+void plat_pane_sep(int row, const char *str, int cat)
+{
+    if (row < 0 || row >= PLAT_ROWS)
+	return;
+    pane_sep_at(row, 80, 16, str, cat);
+}
+
+void plat_pane_show(int on)
+{
+    on = on ? 1 : 0;
+    if (pane_shown != on) {
+	pane_shown = on;
+	pane_phys_valid = 0;    /* repaint / blank the pane */
+	phys_valid = 0; /* logical rows move physically
+			   with the pane shift (map up one,
+			   message row to the bottom), so the
+			   shadow diff cannot be trusted */
+    }
+}
 
 static void win_blank(WINDOW *win)
 {
@@ -554,6 +695,7 @@ int mvinch(int y, int x)
 void plat_invalidate(void)
 {
     phys_valid = 0;
+    pane_phys_valid = 0;
 }
 
 void plat_invalidate_rows(int y0, int y1)
@@ -573,11 +715,11 @@ void plat_invalidate_rows(int y0, int y1)
 
 void plat_text_cursor(WINDOW *win, int y, int x)
 {
-    (void)win;
     if (!initialised)
 	return;
     if (y < 0) y = 0;
     if (y >= LINES) y = LINES - 1;
+    y = phys_row(win, y);   /* pane: prompt line is row 30 */
     if (x < 0) x = 0;
     if (x >= COLS) x = COLS - 1;
     /* both cursors: the FEP sits on the DOS console path,
@@ -660,18 +802,21 @@ static void tv_clear_rows(int y0, int y1)
 	     r < (y1 + 1 + PLAT_ORIGIN_Y) * 16; r++)
 	    memset((void *)(TVRAM_BASE + p * TVRAM_PLANE +
 			    r * TVRAM_ROWBYTES + PLAT_ORIGIN_X),
-		   0, COLS);
+		   0, phys_cols);
 }
 
 /* ---------------- B_PUTMES rendering (text rows) ---------------- */
 
 /* Draw a run of cells [x0,x1) on row y via B_PUTMES.  All cells in
  * the run share cat/attr; wide chars occupy 2 columns. */
-static void text_run(WINDOW *win, int y, int x0, int x1)
+static int cell_eq(const struct plat_cell *a,
+		   const struct plat_cell *b);
+static void text_run_cells(struct plat_cell *row, int y,
+			   int x0, int x1)
 {
     char buf[PLAT_COLS * 2 + 1];
     int n = 0, x, attr, pal;
-    struct plat_cell *c0 = &win->cell[y][x0];
+    struct plat_cell *c0 = &row[x0];
     pal = monochrome ? 3 : plat_cat_color(c0->cat);
     if (pal > 3)
 	pal = 3;		/* text face cannot reach palette 4..15 */
@@ -679,7 +824,7 @@ static void text_run(WINDOW *win, int y, int x0, int x1)
     if ((c0->attr | plat_cat_attr(c0->cat)) & PLAT_ATTR_BOLD) attr |= 4;
     if ((c0->attr | plat_cat_attr(c0->cat)) & PLAT_ATTR_REVERSE) attr |= 8;
     for (x = x0; x < x1; x++) {
-	unsigned short ch = win->cell[y][x].ch;
+	unsigned short ch = row[x].ch;
 	if (ch == 0)
 	    continue;		/* wide-char continuation */
 	if (ch > 0xff) {
@@ -693,6 +838,85 @@ static void text_run(WINDOW *win, int y, int x0, int x1)
     if (n > 0)
 	_iocs_b_putmes(attr, x0 + PLAT_ORIGIN_X, y + PLAT_ORIGIN_Y,
 			       (x1 - x0) - 1, buf);
+}
+
+static void text_run(WINDOW *win, int y, int x0, int x1)
+{
+    text_run_cells(win->cell[y], phys_row(win, y), x0, x1);
+}
+
+/* Draw the pane overlay rows/columns outside the logical
+ * window, diffed against pane_phys.  Hidden pane = blank
+ * cells, so showing/hiding repaints through the diff. */
+static int pane_refresh(int full)
+{
+    int y, x, diff = 0;
+    if (!plat_pane_active())
+	return 0;
+    for (y = 0; y < PLAT_ROWS; y++) {
+	/* Overlay area: separator + log rows on the left
+	 * while shown (row 30 left is the logical prompt
+	 * line).  While hidden, blank only the area outside
+	 * the logical 80x24 window -- right columns, and
+	 * rows 24..30 on the left (log / prompt residue).
+	 * Rows 22..23 on the left belong to the logical
+	 * window then (quit message, tombstone press-space
+	 * line); blanking them here, after the logical
+	 * redraw, would erase that text. */
+	int x0 = (pane_shown ? (y >= 22 && y <= 29)
+			     : (y >= 24)) ? 0 : 80;
+	x = x0;
+	while (x < PLAT_COLS) {
+	    int run0, cat, attr;
+	    while (x < PLAT_COLS && !full && pane_phys_valid &&
+		   ((pane_shown &&
+		     cell_eq(&pane_cell[y][x], &pane_phys[y][x])) ||
+		    (!pane_shown && pane_phys[y][x].ch == ' ' &&
+		     pane_phys[y][x].attr == 0)))
+		x++;
+	    if (x >= PLAT_COLS)
+		break;
+	    if (pane_shown && pane_cell[y][x].ch == 0 && x > x0)
+		x--;
+	    run0 = x;
+	    cat = pane_shown ? pane_cell[y][x].cat : PLAT_CAT_MSG;
+	    attr = pane_shown ? pane_cell[y][x].attr : 0;
+	    while (x < PLAT_COLS &&
+		   (full || !pane_phys_valid ||
+		    (pane_shown &&
+		     (!cell_eq(&pane_cell[y][x], &pane_phys[y][x]) ||
+		      pane_cell[y][x].ch == 0)) ||
+		    (!pane_shown && pane_phys[y][x].ch != ' ')) &&
+		   (pane_shown ? (pane_cell[y][x].cat == cat &&
+				  pane_cell[y][x].attr == attr)
+			       : 1))
+		x++;
+	    if (pane_shown && x < PLAT_COLS &&
+		pane_cell[y][x].ch == 0)
+		x++;
+	    if (pane_shown) {
+		text_run_cells(pane_cell[y], y, run0, x);
+	    } else {
+		/* blank run: draw spaces in the message cat */
+		static struct plat_cell blank_row[PLAT_COLS];
+		int i;
+		for (i = 0; i < PLAT_COLS; i++)
+		    pane_blank_cell(&blank_row[i], PLAT_CAT_MSG);
+		text_run_cells(blank_row, y, run0, x);
+	    }
+	    diff += x - run0;
+	}
+    }
+    if (pane_shown)
+	memcpy(pane_phys, pane_cell, sizeof(pane_phys));
+    else {
+	int yy, xx;
+	for (yy = 0; yy < PLAT_ROWS; yy++)
+	    for (xx = 0; xx < PLAT_COLS; xx++)
+		pane_blank_cell(&pane_phys[yy][xx], PLAT_CAT_MSG);
+    }
+    pane_phys_valid = 1;
+    return diff;
 }
 
 /* ---------------- insertion caret overlay ----------------
@@ -744,7 +968,7 @@ void plat_caret_show(WINDOW *win, int y, int x)
     if (x < 0) x = 0;
     if (x > COLS) x = COLS;
     caret_win = win;
-    caret_y = y;
+    caret_y = phys_row(win, y);
     caret_x = x;
     caret_active = 1;
     caret_xor();
@@ -795,16 +1019,21 @@ int wrefresh(WINDOW *win)
 	int old = _iocs_b_super(0);
 	for (y = 0; y < LINES; y++)
 	    if (!row_is_map(win, y))
-		tv_clear_rows(y, y);
+		tv_clear_rows(phys_row(win, y), phys_row(win, y));
 	if (old > 0) _iocs_b_super(old);
+	pane_phys_valid = 0;
     }
     for (y = 0; y < LINES; y++) {
+	if (pane_shifted(win) && y == LINES - 1)
+	    continue;   /* status row: right pane carries it;
+			   physical row 22 is the log separator */
 	if (row_is_map(win, y)) {
 	    int old = _iocs_b_super(0);
 	    for (x = 0; x < COLS; x++) {
 		struct plat_cell *c = &win->cell[y][x];
 		if (full || !cell_eq(c, &phys[y][x])) {
-		    tv_cell(x, y, c->ch ? c->ch : ' ',
+		    tv_cell(x, phys_row(win, y),
+			    c->ch ? c->ch : ' ',
 			    monochrome ? 3 : plat_cat_color(c->cat),
 			    c->attr | plat_cat_attr(c->cat));
 		    diff++;
@@ -833,7 +1062,8 @@ int wrefresh(WINDOW *win)
 		if (win->cell[y][x].attr & PLAT_ATTR_MAPFACE) {
 		    struct plat_cell *c = &win->cell[y][x];
 		    int old = _iocs_b_super(0);
-		    tv_cell(x, y, c->ch ? c->ch : ' ',
+		    tv_cell(x, phys_row(win, y),
+			    c->ch ? c->ch : ' ',
 			    monochrome ? 3 : plat_cat_color(c->cat),
 			    c->attr | plat_cat_attr(c->cat));
 		    if (old > 0) _iocs_b_super(old);
@@ -863,6 +1093,7 @@ int wrefresh(WINDOW *win)
 	    }
 	}
     }
+    diff += pane_refresh(full);
     memcpy(phys, win->cell, sizeof(phys));
     phys_valid = 1;
     phys_win = win;
@@ -897,25 +1128,34 @@ static void tv_clear_visible(void)
     if (old > 0) _iocs_b_super(old);
 }
 
-void plat_set_geometry(int wide)
+void plat_set_geometry(int mode)
 {
     plat_caret_hide();	/* before COLS changes under it */
-    if (wide) {
+    plat_geom = mode;
+    plat_origin_x = 0;
+    plat_origin_y = 0;
+    if (mode == PLAT_GEOM_WIDE) {
 	LINES = 31;
 	COLS = 96;
-	plat_origin_x = 0;
-	plat_origin_y = 0;
+	phys_cols = 96;
+	phys_rows = 31;
+    } else if (mode == PLAT_GEOM_PANE) {
+	LINES = 24;
+	COLS = 80;
+	phys_cols = 96;
+	phys_rows = 31;
     } else {
 	LINES = 24;
 	COLS = 80;
-	plat_origin_x = 0;
-	plat_origin_y = 0;
+	phys_cols = 80;
+	phys_rows = 24;
     }
+    pane_phys_valid = 0;
     if (!initialised)
 	return;
     _iocs_b_consol(plat_origin_x, plat_origin_y,
-		   plat_origin_x + COLS - 1,
-		   plat_origin_y + LINES - 1);
+		   plat_origin_x + phys_cols - 1,
+		   plat_origin_y + phys_rows - 1);
     tv_clear_visible();
     phys_valid = 0;
     phys_win = 0;
@@ -949,8 +1189,8 @@ int plat_init(void)
 	saved_fnkmod = -1;
     _dos_c_fnkmod(2);		/* hide the function-key row */
     _iocs_b_consol(PLAT_ORIGIN_X, PLAT_ORIGIN_Y,
-		       PLAT_ORIGIN_X + COLS - 1,
-		       PLAT_ORIGIN_Y + LINES - 1);
+		       PLAT_ORIGIN_X + phys_cols - 1,
+		       PLAT_ORIGIN_Y + phys_rows - 1);
     _iocs_b_curoff();
     _dos_c_curoff();
     if (!glyph_ready)
@@ -986,7 +1226,7 @@ void plat_shutdown(void)
 	return;
     plat_caret_hide();
     old = _iocs_b_super(0);
-    tv_clear_rows(0, LINES - 1);
+    tv_clear_rows(0, phys_rows - 1);
     if (old > 0) _iocs_b_super(old);
     for (i = 0; i < 16; i++)
 	_iocs_tpalet(i, saved_palette[i]);
@@ -1201,6 +1441,23 @@ static int fmt_ulong(char *out, unsigned long v, int base, int upper)
     return n;
 }
 
+/* Length of the longest prefix of s[0..n) that does not end
+ * between the two bytes of a Shift_JIS character. */
+static int sjis_safe_len(const char *s, int n)
+{
+    int i = 0;
+    while (i < n) {
+	unsigned char c = (unsigned char)s[i];
+	if ((c >= 0x81 && c <= 0x9f) || (c >= 0xe0 && c <= 0xfc)) {
+	    if (i + 1 >= n)
+		break;
+	    i += 2;
+	} else
+	    i++;
+    }
+    return i;
+}
+
 int plat_vformat(char *buf, int size, const char *fmt, va_list ap)
 {
     struct fmt_arg args[FMT_MAXARGS];
@@ -1359,11 +1616,36 @@ int plat_vformat(char *buf, int size, const char *fmt, va_list ap)
 	}
     }
 #undef EMIT
-    if (size > 0)
-	buf[n < size ? n : size - 1] = 0;
+    if (size > 0) {
+	int out = n < size ? n : size - 1;
+	buf[sjis_safe_len(buf, out)] = 0;
+    }
     return n;
 }
 /* FMT-EXTRACT-END */
+
+void plat_strlcpy(char *dst, int size, const char *src)
+{
+    int n;
+    if (size <= 0)
+	return;
+    n = (int)strlen(src);
+    if (n > size - 1)
+	n = size - 1;
+    n = sjis_safe_len(src, n);
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
+void plat_strlcat(char *dst, int size, const char *src)
+{
+    int len = 0;
+    if (size <= 0)
+	return;
+    while (len < size - 1 && dst[len])
+	len++;
+    plat_strlcpy(dst + len, size - len, src);
+}
 
 int plat_format(char *buf, int size, const char *fmt, ...)
 {
@@ -1717,8 +1999,8 @@ void plat_fep_mode(int on)
     else
 	_dos_c_fnkmod(2);
     _iocs_b_consol(plat_origin_x, plat_origin_y,
-		   plat_origin_x + COLS - 1,
-		   plat_origin_y + LINES - 1);
+		   plat_origin_x + phys_cols - 1,
+		   plat_origin_y + phys_rows - 1);
 }
 
 void plat_key_scan_init(void)

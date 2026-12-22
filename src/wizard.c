@@ -127,12 +127,14 @@ create_obj()
 	    addmsg(" ");
 	    bad = 0;
 	}
+	x68k_log_prompt();
 	msg(MESG(868));
 	ch = readchar();
 	mpos = 0;
 	if (ch == ESCAPE || ch == CTRL('G'))
 	{
 	    discard(obj);
+	    x68k_log_discard();
 	    msg("");
 	    return;
 	}
@@ -150,12 +152,14 @@ create_obj()
 	    addmsg(" ");
 	    bad = 0;
 	}
+	x68k_log_prompt();
 	msg(MESG(869), obj->o_type);
 	ch = readchar();
 	mpos = 0;
 	if (ch == ESCAPE || ch == CTRL('G'))
 	{
 	    discard(obj);
+	    x68k_log_discard();
 	    msg("");
 	    return;
 	}
@@ -177,6 +181,7 @@ create_obj()
     mpos = 0;
     if (obj->o_type == WEAPON || obj->o_type == ARMOR)
     {
+	x68k_log_prompt();
 	msg(MESG(870));
 	bless = readchar();
 	mpos = 0;
@@ -206,6 +211,7 @@ create_obj()
 	    case R_ADDSTR:
 	    case R_ADDHIT:
 	    case R_ADDDAM:
+		x68k_log_prompt();
 		msg(MESG(871));
 		bless = readchar();
 		mpos = 0;
@@ -220,6 +226,7 @@ create_obj()
 	fix_stick(obj);
     else if (obj->o_type == GOLD)
     {
+	x68k_log_prompt();
 	msg(MESG(872));
 	get_num(&obj->o_goldval, stdscr);
     }
@@ -279,6 +286,7 @@ show_map()
     register int y, x, real;
 
     wclear(hw);
+    plat_wset_cat(hw, PLAT_CAT_LIST);
     for (y = 1; y < LINES - 1; y++)
 	for (x = 0; x < COLS; x++)
 	{

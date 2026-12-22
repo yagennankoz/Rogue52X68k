@@ -9,7 +9,9 @@ Japanese README: [README.md](README.md) / Game manual: [MANUAL.en.md](MANUAL.en.
 
 - X68000 (10 MHz, 1 MB RAM standard configuration assumed)
 - Human68k
-- Display: 80x24 in normal mode, 96x31 in wide mode (see below)
+- Display: 80x24 in normal mode, 96x31 in wide mode (see below).
+  The `pane` option gives non-wide games a 96x31 pane display
+  (status panel at the right, message log at the bottom)
 
 ## Contents
 
@@ -17,7 +19,7 @@ The `bin/` directory holds the executable set.
 
 | File | Description |
 |---|---|
-| `ROGUE52.X` | Executable (201,710 bytes, MD5 `a028458f73081ae4f979027cc3f2c365`) |
+| `ROGUE52.X` | Executable (210,790 bytes, MD5 `11d6bd35287f65fee321cf5ff7b0e6aa`) |
 | `MESG_E.TXT` | English message definitions |
 | `MESG_J.TXT` | Japanese message definitions (Shift_JIS) |
 | `COLOR.TXT` | Colour definitions |
@@ -57,6 +59,15 @@ queue for it to flush), this port adds:
 - `mesg`: message definition file name
 - `color`: colour definition file name
 - `wide`: wide mode (96x31 display, 4x4 room grid)
+- `pane`: pane display. Even in non-wide games the screen is
+  96x31, with status (one item per row), equipment and key help
+  fixed in the right 16 columns, no message line at the top (the
+  map starts at the top of the screen), a 7-line message log
+  at the bottom left (the latest message sits at the bottom
+  of the log from the start) and a prompt-only bottom line
+  below it (ROLL UP/DOWN pages through past
+  messages; no --More-- wait while messages fit in the log). The dungeon
+  stays 3x3 and no ranking division is added; ignored in wide mode
 - `slime`: replace the S-slot snake with the PC Rogue (Epyx) slime,
   found on levels 2-11: 2 hit dice, armour class 8, 1d3 damage;
   sluggish (acts every other turn) unless next to you, and when
@@ -125,7 +136,7 @@ asks whether to restart immediately.
 
 ### Message definitions (MESG_E.TXT / MESG_J.TXT)
 
-888 messages are externally definable (numbered up to 959, with
+917 messages are externally definable (numbered up to 988, with
 unused numbers left as gaps), in section-plus-number form:
 
 ```

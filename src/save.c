@@ -920,7 +920,7 @@ static int sv_parse(const unsigned char *buf, int len, int apply)
 	    running = (mask & (1UL << 8)) != 0;
 	    runch = (char) runch_v;
 	    take = (char) take_v;
-	    strcpy(huh, str);
+	    plat_strlcpy(huh, 128, str); /* huh[128] in extern.c */
 	    playing = TRUE;
 	    count = 0;
 	}
@@ -1378,7 +1378,7 @@ static int sv_parse(const unsigned char *buf, int len, int apply)
 	sv_chk(&r, explicit ? present : !present);
 	if (apply && !r.err) {
 	    if (explicit && str[0] != '\0') {
-		strcpy(whoami, str);
+		plat_strlcpy(whoami, MAXSTR, str);
 		optfile_name_mark_explicit();
 	    } else {
 		/* unset: main() substitutes the current
@@ -1554,17 +1554,20 @@ save_game()
      * standing while the next key is read (message
      * rule, as in get_item). */
     mpos = 0;
+    x68k_log_prompt();
     msg(MESG(880), file_name);
     for (;;) {
 	ch = readchar();
 	mpos = 0;
 	if (ch == ESCAPE || ch == 'n' || ch == 'N') {
 	    free(snap);
+	    x68k_log_discard();
 	    msg("");
 	    return FALSE;
 	}
 	if (ch == 'y' || ch == 'Y')
 	    break;
+	x68k_log_prompt(); /* error stands as prompt */
 	msg(MESG(887));
     }
 

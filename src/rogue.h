@@ -46,6 +46,11 @@ int x68k_run_cancel(int keep);
 void x68k_delay_cs(int cs);
 void x68k_dig_wait(void);	/* descent waiting message (io.c) */
 void x68k_status_reset(void);
+void x68k_log_clear(void);   /* pane log (io.c) */
+void x68k_log_seen(void);    /* pane log: messages seen */
+void x68k_log_commit(void);  /* standing message -> log */
+void x68k_log_discard(void); /* standing prompt: drop */
+void x68k_log_prompt(void);  /* next message is a prompt */
 int x68k_year(void);		/* Human68k clock (mach_dep.c) */
 unsigned long x68k_seed(void);	/* Human68k clock seed (mach_dep.c) */
 void x68k_game_over(void);	/* longjmp to the new-game loop */

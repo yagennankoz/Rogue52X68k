@@ -271,8 +271,7 @@ int monst;
 		sc2--;
 	    }
 	    scp->sc_score = amount;
-	    strncpy(scp->sc_name, whoami, MAXSTR - 1);
-	    scp->sc_name[MAXSTR - 1] = '\0';
+	    plat_strlcpy(scp->sc_name, MAXSTR, whoami);
 	    scp->sc_flags = flags;
 	    scp->sc_level = (flags == 2) ? max_level : level;
 	    scp->sc_monster = monst;
@@ -299,6 +298,7 @@ int view_only;
     register struct sc_ent *scp;
     int row;
 
+    plat_pane_show(0);   /* full-screen text */
     plat_set_auto_map_cat(FALSE);
     wclear(hw);
     plat_wset_cat(hw, PLAT_CAT_PROMPT);
@@ -312,7 +312,8 @@ int view_only;
 	    mode_names[1] = MESG(957);
 	    mode_names[2] = MESG(958);
 	    mode_names[3] = MESG(959);
-	    sprintf(modebuf, MESG(955), mode_names[score_mode()]);
+	    plat_format(modebuf, sizeof(modebuf), MESG(955),
+		mode_names[score_mode()]);
 	}
 	waddstr(hw, modebuf);
     }
@@ -464,6 +465,7 @@ register char monst;
     int dx = wide_mode ? 20 : 0;
 
     purse -= purse / 10;
+    plat_pane_show(0);   /* full-screen text */
     plat_set_auto_map_cat(FALSE);
     clear();
     /* the name / gold / killer / year rows go on the
@@ -516,10 +518,10 @@ register char monst;
 	mvaddch(12 + dy, 36 + dx, '\\');
 	plat_cell_mapface(stdscr, 12 + dy, 36 + dx);
     }
-    strcpy(buf, MESG(913));
+    plat_strlcpy(buf, sizeof(buf), MESG(913));
     tomb_lines(buf, 10 + dy, dx, 3);
     mvaddstr(14 + dy, 28 + dx - ((strlen(whoami)+1)/2), whoami);
-    sprintf(buf, MESG(837), purse);
+    plat_format(buf, sizeof(buf), MESG(837), purse);
     mvaddstr(15 + dy, 28 + dx - ((strlen(buf)+1)/2), buf);
     killer = killname(monst, FALSE);
     /* article as in killname(): none for starvation / God */
@@ -528,10 +530,10 @@ register char monst;
 	article = *vowelstr(killer) ? " an" : " a";
     else
 	article = "";
-    sprintf(buf, MESG(912), killer, article);
+    plat_format(buf, sizeof(buf), MESG(912), killer, article);
     mvaddstr(16 + dy, 19 + dx, "                  ");
     tomb_lines(buf, 16 + dy, dx, 2);
-    sprintf(buf, MESG(838), x68k_year());
+    plat_format(buf, sizeof(buf), MESG(838), x68k_year());
     mvaddstr(18 + dy, 28 + dx - ((strlen(buf)+1)/2), buf);
     plat_wset_cat(stdscr, PLAT_CAT_PROMPT);
     mvaddstr(LINES - 1, 0, MESG(839));
@@ -557,6 +559,7 @@ total_winner()
      * so Japanese item names do not turn into '?'.  The
      * banner art has no backslash, so nothing is lost by
      * leaving the map face here. */
+    plat_pane_show(0);   /* full-screen text */
     plat_set_auto_map_cat(FALSE);
     clear();
     plat_set_text_rows(stdscr, ~0UL);
@@ -709,6 +712,6 @@ bool doart;
 	sprintf(prbuf, MESG(862), vowelstr(sp));
     else
 	prbuf[0] = '\0';
-    strcat(prbuf, sp);
+    plat_strlcat(prbuf, 256, sp);
     return prbuf;
 }
