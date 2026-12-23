@@ -993,25 +993,25 @@ static const char *mesg_defaults[MESG_COUNT] = {
 	"wide+slime",	/* 959 rip.c (ranking mode name) */
 	"Pane display (non-wide): ",	/* 960 pane */
 	"Name:%s",	/* 961 pane */
-	"Floor:%d",	/* 962 pane */
-	"Gold:%d",	/* 963 pane */
-	"HP:%d/%d",	/* 964 pane */
+	"Lvl:%d",	/* 962 pane */
+	"Gld:%d",	/* 963 pane */
+	"Hp:%d/%d",	/* 964 pane */
 	"Str:%d/%d",	/* 965 pane */
-	"Armor:%d",	/* 966 pane */
-	"Level:%d",	/* 967 pane */
-	"Exp:%ld",	/* 968 pane */
-	"Hunger:%s",	/* 969 pane */
+	"Ac:%d",	/* 966 pane */
+	"",	/* 967 (unused) */
+	"",	/* 968 (unused) */
+	"Hngr:%s",	/* 969 pane */
 	"Normal",	/* 970 pane */
 	"Equipment",	/* 971 pane */
-	"Keys",	/* 972 pane */
-	"hjkl/yubn move",	/* 973 pane */
-	"Shift/Ctrl run",	/* 974 pane */
-	". rest  s search",	/* 975 pane */
-	"i pack  e eat",	/* 976 pane */
-	"q quaff r read",	/* 977 pane */
-	"w wield W wear",	/* 978 pane */
-	"t throw z zap",	/* 979 pane */
-	"ROLL log  ? help",	/* 980 pane */
+	"",	/* 972 (unused) */
+	"",	/* 973 (unused) */
+	"",	/* 974 (unused) */
+	"",	/* 975 (unused) */
+	"",	/* 976 (unused) */
+	"",	/* 977 (unused) */
+	"",	/* 978 (unused) */
+	"",	/* 979 (unused) */
+	"",	/* 980 (unused) */
 	"Log",	/* 981 pane */
 	"[past]",	/* 982 pane */
 	"Blind",	/* 983 pane */
@@ -1019,7 +1019,13 @@ static const char *mesg_defaults[MESG_COUNT] = {
 	"Haste",	/* 985 pane */
 	"Invisible",	/* 986 pane */
 	"Held",	/* 987 pane */
-	"Deepest:%d",	/* 988 pane */
+	"",	/* 988 (unused) */
+	"Exp:%d/%ld",	/* 989 pane */
+	"?:help",	/* 990 pane */
+	"L:%s",	/* 991 pane */
+	"R:%s",	/* 992 pane */
+	"Background image: ",	/* 993 background image */
+	"Background file: ",	/* 994 background image file */
 };
 
 static const unsigned short mesg_offsets[MESG_COUNT] = {
@@ -2011,6 +2017,12 @@ static const unsigned short mesg_offsets[MESG_COUNT] = {
 	52704,
 	52768,
 	52832,
+	52896,
+	52960,
+	53024,
+	53088,
+	53152,
+	53216,
 };
 
 static const unsigned short mesg_caps[MESG_COUNT] = {
@@ -2965,6 +2977,12 @@ static const unsigned short mesg_caps[MESG_COUNT] = {
 	128,
 	128,
 	128,
+	64,
+	64,
+	64,
+	64,
+	64,
+	64,
 	64,
 	64,
 	64,

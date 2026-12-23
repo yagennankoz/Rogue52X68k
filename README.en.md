@@ -19,10 +19,12 @@ The `bin/` directory holds the executable set.
 
 | File | Description |
 |---|---|
-| `ROGUE52.X` | Executable (210,790 bytes, MD5 `11d6bd35287f65fee321cf5ff7b0e6aa`) |
+| `ROGUE52.X` | Executable (222,926 bytes, MD5 `9d44c1d190944ad06803c042b9203ea1`) |
 | `MESG_E.TXT` | English message definitions |
 | `MESG_J.TXT` | Japanese message definitions (Shift_JIS) |
 | `COLOR.TXT` | Colour definitions |
+| `PANEBG.MAG` | Background image (MAG format, 768x512, 16 colours), drawn for the pane areas: dark earth and rock for the map window, a slate tablet for the status, leather for the equipment, cloth for the item list area, wooden planks for the log |
+| `PANEBG.PI` | Background image (Pi format), the same picture as `PANEBG.MAG`; select it with `bgfile` to use this one |
 | `ROGUE52.OPT` | Sample option file with the defaults |
 
 Put these in one directory and run `ROGUE52.X`. The game also runs
@@ -60,14 +62,41 @@ queue for it to flush), this port adds:
 - `color`: colour definition file name
 - `wide`: wide mode (96x31 display, 4x4 room grid)
 - `pane`: pane display. Even in non-wide games the screen is
-  96x31, with status (one item per row), equipment and key help
-  fixed in the right 16 columns, no message line at the top (the
+  96x31, with status (one item per row), the equipment
+  (weapon, armour, both rings) fixed in the right 16 columns (candidate objects are listed
+  there in short form while choosing an item), no message line at the top (the
   map starts at the top of the screen), a 7-line message log
   at the bottom left (the latest message sits at the bottom
   of the log from the start) and a prompt-only bottom line
   below it (ROLL UP/DOWN pages through past
   messages; no --More-- wait while messages fit in the log). The dungeon
   stays 3x3 and no ranking division is added; ignored in wide mode
+- `panebg`: automatically load and show the background image
+  (MAG or Pi format; off by default, as it is an extra -- enable it on the options screen or with `--panebg`). While enabled it is shown in normal,
+  wide and pane display and on the full-screen text (name prompt,
+  tombstone, ranking) alike; the bundled image is drawn for
+  the pane areas (dark earth and rock for the map window, a slate
+  tablet for the status, leather for the equipment, cloth for the
+  item list area, wooden planks for the log), so those
+  boundaries do not line up in the other geometries.
+  It is not shown in monochrome display. A missing or unreadable
+  file simply means no background; the game starts normally
+  (leaving the options screen then reports the failed load)
+- `bgfile`: background image file name (default `PANEBG.MAG`). The
+  format is judged by the file contents, not the name. 16-colour
+  MAG and Pi images are accepted, including ones made for other
+  machines. A MAG image is drawn at the position given in its
+  header and a Pi image at the top-left, within 1024x1024; the
+  top-left 768x512 is what shows on screen, and any part the image
+  does not cover takes its palette colour 0. The top 5 bits of each
+  palette component are used, and the aspect ratio of 200-line
+  images is not corrected. A 256-colour image, a Pi image that is
+  not 4 planes, or an image reaching beyond 1024x1024 simply means
+  no background. The PIC format is not supported. The file is looked up in the current
+  directory, like the definition files. Replacing the file under
+  the same name takes effect on the next start (or after toggling
+  the option off and on); after a failed load, placing the file
+  and re-entering the options screen retries it
 - `slime`: replace the S-slot snake with the PC Rogue (Epyx) slime,
   found on levels 2-11: 2 hit dice, armour class 8, 1d3 damage;
   sluggish (acts every other turn) unless next to you, and when
@@ -136,7 +165,7 @@ asks whether to restart immediately.
 
 ### Message definitions (MESG_E.TXT / MESG_J.TXT)
 
-917 messages are externally definable (numbered up to 988, with
+911 messages are externally definable (numbered up to 994, with
 unused numbers left as gaps), in section-plus-number form:
 
 ```
@@ -177,7 +206,7 @@ normalised to CR,LF when written back).
 
 ### Colour definitions (COLOR.TXT)
 
-A 16-colour palette plus 23 categories (wall, floor, passage, door,
+A 16-colour palette plus 28 categories (wall, floor, passage, door,
 monster, item types, ...). Room floor and passage are separate
 categories.
 
@@ -191,7 +220,7 @@ passage = 13
 
 - Palette entries are `#RRGGBB` (quantised to 5 bits) or `r,g,b`
   (each 0-31)
-- Text categories (msg/status/list/prompt) may only use palette 0-3
+- Text categories (msg/status/list/prompt) may only use palette 0-3; log (the pane log), pane_label (right pane item names), pane_value (the values), pane_sep (the separator lines) and pane_warn (the HP (at or below a quarter) / hunger warning, in the pane, normal and wide status alike) may use palette 0-15
 - Missing or invalid entries fall back to the built-in defaults
 
 ## Renamed monsters

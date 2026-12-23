@@ -12,6 +12,10 @@ src/MESG_E.TXT -text
 # 実行ファイル
 *.X binary
 
+# 背景画像
+*.MAG binary
+*.PI binary
+
 # 配布 zip には入れない
 .gitattributes export-ignore
 .gitignore export-ignore

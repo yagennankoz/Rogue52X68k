@@ -256,6 +256,7 @@ char **argv;
     strcpy(file_name, OPTFILE_DEFAULT_SAVE);
     strcpy(mesg_file_name, MESG_DEFAULT_FILE);
     strcpy(color_file_name, COLOR_DEFAULT_FILE);
+    strcpy(bg_file_name, PLAT_BG_DEFAULT_FILE);
     home[0] = '\0';
     whoami[0] = '\0';
     /* bring the display up first and show the
@@ -290,6 +291,7 @@ char **argv;
 	strcpy(fruit, MESG(2));
     color_load(color_file_name);
     plat_set_monochrome(mono);
+    (void)plat_bg_configure(panebg_opt, bg_file_name);
     snapshot_probs();
 
     /* --score: show the ranking board for the mode in

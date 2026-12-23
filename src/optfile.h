@@ -4,11 +4,12 @@
  *
  * Options live in a dedicated text file (ROGUE52.OPT in the
  * current directory), one "key = value" per line.  All
- * fourteen options are persisted: the original nine
+ * sixteen options are persisted: the original nine
  * (terse/jump/step/askme/passgo, name/fruit/file), the
  * monochrome switch (mono), the message / colour definition
- * file names (mesg/color), the wide mode switch (wide)
- * and the pane display switch (pane).
+ * file names (mesg/color), the wide mode switch (wide),
+ * the pane display switch (pane), and the background image
+ * auto-load switch and image file name (panebg/bgfile).
  *
  * Saving rewrites only the value part of known-key lines;
  * comments, unknown lines and line order are preserved, and
@@ -16,7 +17,7 @@
  * every item.  Write failures are reported to the caller but
  * never stop the game.
  *
- * The five string options are the exceptions: unless the
+ * The six string options are the exceptions: unless the
  * user set one explicitly (a line in the file, a change on
  * the options screen, or a name typed at the startup
  * prompt), no line is written for it and the built-in
@@ -40,7 +41,8 @@
 #define OPTFILE_TMP  "ROGUE52.TMP"
 
 /* Default save file name (the mesg / color defaults are
- * MESG_DEFAULT_FILE / COLOR_DEFAULT_FILE). */
+ * MESG_DEFAULT_FILE / COLOR_DEFAULT_FILE /
+ * PLAT_BG_DEFAULT_FILE). */
 #define OPTFILE_DEFAULT_SAVE "rogue.sav"
 
 /* Snapshot of every option value, for change detection around
@@ -48,16 +50,19 @@
  * that cannot be opened). */
 struct opt_snapshot {
     int terse, slime, jump, step, askme, passgo, mono, wide, pane;
+    int panebg;
     int fruit_explicit;
     int name_explicit;
     int file_explicit;
     int mesg_explicit;
     int color_explicit;
+    int bgfile_explicit;
     char name[80];
     char fruit[80];
     char file[80];
     char mesg[80];
     char color[80];
+    char bgfile[80];
 };
 
 void opt_snapshot_take(struct opt_snapshot *snap);
@@ -136,5 +141,7 @@ int optfile_mesg_explicit(void);
 void optfile_mesg_set_explicit(int explicit);
 int optfile_color_explicit(void);
 void optfile_color_set_explicit(int explicit);
+int optfile_bgfile_explicit(void);
+void optfile_bgfile_set_explicit(int explicit);
 
 #endif /* OPTFILE_H */

@@ -11,7 +11,7 @@
 # (fruit = the message definition's name, slime-mold / the
 # MESG_J.TXT equivalent; name = no stored default at the
 # startup prompt; file = rogue.sav; mesg = MESG_E.TXT;
-# color = COLOR.TXT) and are not written back.  Add e.g.
+# color = COLOR.TXT; bgfile = PANEBG.MAG) and are not written back.  Add e.g.
 # "mesg = MESG_J.TXT" here to fix your own; an empty value
 # counts as unset, and clearing a value on the options
 # screen removes its line again.
@@ -24,3 +24,4 @@ passgo = true
 mono = false
 wide = false
 pane = false
+panebg = false

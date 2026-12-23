@@ -76,6 +76,7 @@ char *ws_type[MAXSTICKS];		/* Is it a wand or a staff */
 char file_name[MAXSTR];			/* Save file name */
 char mesg_file_name[MAXSTR];		/* Message definition file */
 char color_file_name[MAXSTR];		/* Colour definition file */
+char bg_file_name[MAXSTR];		/* Background image file */
 char home[MAXSTR];			/* User's home directory */
 char _level[MAXLINES*MAXCOLS];		/* Level map */
 char _flags[MAXLINES*MAXCOLS];		/* Flags for each space on the map */
@@ -83,6 +84,7 @@ unsigned char _pnum[MAXLINES*MAXCOLS];	/* Passage numbers */
 bool wide;				/* wide option (persisted) */
 bool pane_opt;			/* pane display option (persisted;
 				   display only, non-wide games) */
+bool panebg_opt = FALSE;	/* auto-load background image (opt-in) */
 int wide_mode;				/* current game's mode: 0 normal, 1 wide */
 int nrooms = 9;				/* rooms on a level: 9 or 16 */
 int grid_n = 3;				/* room grid: 3x3 or 4x4 */

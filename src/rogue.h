@@ -51,6 +51,8 @@ void x68k_log_seen(void);    /* pane log: messages seen */
 void x68k_log_commit(void);  /* standing message -> log */
 void x68k_log_discard(void); /* standing prompt: drop */
 void x68k_log_prompt(void);  /* next message is a prompt */
+void x68k_pane_list(const char *purpose, int type, int missile);
+void x68k_pane_list_clear(void);
 int x68k_year(void);		/* Human68k clock (mach_dep.c) */
 unsigned long x68k_seed(void);	/* Human68k clock seed (mach_dep.c) */
 void x68k_game_over(void);	/* longjmp to the new-game loop */
@@ -516,7 +518,8 @@ extern struct magic_item	p_magic[], r_magic[], s_magic[],
 
 coord	*find_dest(), *rndmove();
 
-THING	*find_mons(), *find_obj(), *get_item(), *new_item(),
+THING	*find_mons(), *find_obj(), *get_item(), *get_item_throw(),
+	*new_item(),
 	*new_thing(), *wake_monster();
 
 struct room	*roomin();

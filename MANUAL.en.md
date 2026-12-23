@@ -35,7 +35,7 @@ ROGUE52 --no-wide 12345
 ROGUE52 --score --wide
 ```
 
-- Boolean options (`terse`, `slime`, `jump`, `step`, `askme`, `passgo`, `mono`, `wide`, `pane`) can be given bare (`--wide` means on, `--no-wide` means off) or with a value (`wide=true`; values are `true`/`false`, `yes`/`no`, `on`/`off`, `t`/`f`, `1`/`0`).
+- Boolean options (`terse`, `slime`, `jump`, `step`, `askme`, `passgo`, `mono`, `wide`, `pane`, `panebg`) can be given bare (`--wide` means on, `--no-wide` means off) or with a value (`wide=true`; values are `true`/`false`, `yes`/`no`, `on`/`off`, `t`/`f`, `1`/`0`).
 - String options (`name`, `fruit`, `file`, `mesg`, `color`) take the `name=alice` form. An empty value (`--name=`) unsets the option for this run, restoring the default name or file name.
 - Leading `--` or `-` is optional. If an option is given more than once, the last one wins.
 - **Command-line options override `ROGUE52.OPT` but are not written back to it**; they apply to this run only. Changing such an option on the options screen saves the change to the OPT file as usual.
@@ -45,7 +45,7 @@ ROGUE52 --score --wide
 
 ## The screen
 
-The normal screen is 80x24 characters; wide mode (see "Options") is 96x31, with a 4x4 grid of rooms instead of 3x3 and correspondingly more monsters, items, and traps. In both modes the top line is the message line, the dungeon occupies the middle, and the bottom line is the status line. With the `pane` option, a non-wide game also uses a 96x31 screen: the dungeon stays 3x3 in the left 80 columns, status (one item per row), equipment and key help are fixed in the right 16 columns, there is no message line at the top -- the map starts at the top of the screen, a 7-line message log sits at the bottom left (the latest message is at the bottom of the log from the start and does not move on the next keypress), and the bottom line below the log is for prompts only (direction, item choice, --More--) (ROLL UP/DOWN pages through past messages, and there is no --More-- wait while messages fit in the log). Pane is display only -- no ranking division is added -- and is ignored in wide mode. The display is in colour; the `mono` option switches to monochrome with reverse video and bold only, ignoring the colour definitions.
+The normal screen is 80x24 characters; wide mode (see "Options") is 96x31, with a 4x4 grid of rooms instead of 3x3 and correspondingly more monsters, items, and traps. In both modes the top line is the message line, the dungeon occupies the middle, and the bottom line is the status line. With the `pane` option, a non-wide game also uses a 96x31 screen: the dungeon stays 3x3 in the left 80 columns, status (one item per row) and the equipment (weapon, armour and both rings, without pack letters) are fixed, with only "?:help" on the bottom row, and the empty right-pane area lists the candidate objects (short form, with pack letter and count) while an item-choice command (quaff, read, throw, zap, wield, ...) is prompting in the right 16 columns, there is no message line at the top -- the map starts at the top of the screen, a 7-line message log sits at the bottom left (the latest message is at the bottom of the log from the start and does not move on the next keypress), and the bottom line below the log is for prompts only (direction, item choice, --More--) (ROLL UP/DOWN pages through past messages, and there is no --More-- wait while messages fit in the log). Pane is display only -- no ranking division is added -- and is ignored in wide mode. The display is in colour; the `mono` option switches to monochrome with reverse video and bold only, ignoring the colour definitions.
 
 ### Map symbols
 
@@ -474,7 +474,9 @@ Press `o` for the options screen. Each item is lettered; pressing its letter tog
 | mesg | Message definition file name; the current value is shown for editing; erasing it all and pressing RETURN unsets it, removes its line from `ROGUE52.OPT`, and restores the default | MESG_E.TXT |
 | color | Colour definition file name; the current value is shown for editing; erasing it all and pressing RETURN unsets it, removes its line from `ROGUE52.OPT`, and restores the default | COLOR.TXT |
 | wide | Wide mode: 96x31 display with a 4x4 room grid, and its own ranking | off |
-| pane | Pane display: even in non-wide games the screen is 96x31, with status (one item per row), equipment and key help fixed in the right 16 columns a 7-line message log at the bottom left (latest message at its bottom from the start) and a prompt-only bottom line (no message line at the top; ROLL UP/DOWN pages through past messages). The dungeon stays 3x3 and no ranking division is added; ignored in wide mode. Toggling applies at once | off |
+| pane | Pane display: even in non-wide games the screen is 96x31, with status (one item per row), the equipment (weapon, armour, both rings) fixed, "?:help" on the bottom row, candidate objects listed in short form while choosing an item, in the right 16 columns a 7-line message log at the bottom left (latest message at its bottom from the start) and a prompt-only bottom line (no message line at the top; ROLL UP/DOWN pages through past messages). The dungeon stays 3x3 and no ranking division is added; ignored in wide mode. Toggling applies at once | off |
+| panebg | Automatically load and show the background image (MAG or Pi format). While enabled it is shown in normal, wide and pane display and on the full-screen text alike (the bundled image is drawn for the pane areas (dark earth and rock for the map window, a slate tablet for the status, leather for the equipment, cloth for the item list area, wooden planks for the log), so those boundaries do not line up elsewhere); not shown in monochrome display. A missing or unreadable file means no background and a normal start, reported when leaving the options screen. Off by default, as it is an extra; enable it on the options screen or with `--panebg` | off |
+| bgfile | Background image file name; the format is judged by the contents, not the name. 16-colour MAG and Pi images are accepted, including ones made for other machines. A MAG image is drawn at the position given in its header and a Pi image at the top-left, within 1024x1024; the top-left 768x512 shows, and any part the image does not cover takes its palette colour 0. The top 5 bits of each palette component are used, and the aspect ratio of 200-line images is not corrected. A 256-colour image, a Pi image that is not 4 planes, or an image reaching beyond 1024x1024 simply means no background. The PIC format is not supported. The file is looked up in the current directory. Replacing the file under the same name takes effect on the next start (or after toggling the option); after a failed load, placing the file and re-entering the options screen retries it. Erasing it all and pressing RETURN unsets it, removes its line from `ROGUE52.OPT`, and restores the default | PANEBG.MAG |
 | slime | Replace the S-slot snake with the PC Rogue (Epyx) slime. Changing it asks whether to restart at once; answering No applies it from the next game (the current game keeps its monsters). Rankings are kept separately for normal / wide / slime / wide+slime, judged by the mode at the start of the game (the mode is recorded in the save, so a restored game returns to its saved division) | off |
 
 Leaving the options screen reloads the message and colour definitions every time, whether or not the file names changed, so you can edit a definition file in place, step into the options screen and back out, and see the result immediately. If a definition file cannot be opened, the definitions currently in force are kept and an error is shown on the options screen. Changing `wide` or `slime` asks whether to restart at once in the new mode; answering No keeps the current game in its old mode and applies the change from the next game instead. Mono applies the moment it is toggled.
@@ -483,7 +485,7 @@ Leaving the options screen reloads the message and colour definitions every time
 
 ### Message definitions (MESG_E.TXT / MESG_J.TXT)
 
-917 messages are defined outside the program, numbered up to 988 with unused numbers left as gaps. The format is a section heading followed by numbered definitions:
+911 messages are defined outside the program, numbered up to 994 with unused numbers left as gaps. The format is a section heading followed by numbered definitions:
 
 ```
 [section]
@@ -499,7 +501,7 @@ Leaving the options screen reloads the message and colour definitions every time
 
 ### Colour definitions (COLOR.TXT)
 
-A 16-colour palette and 23 categories (wall, floor, passage, door, monster, each item kind, message and status text, and so on) can be redefined. Room floor (`floor`) and passage (`passage`) are separate categories and can be given different colours.
+A 16-colour palette and 28 categories (wall, floor, passage, door, monster, each item kind, message and status text, and so on) can be redefined. Room floor (`floor`) and passage (`passage`) are separate categories and can be given different colours.
 
 ```
 [palette]
@@ -510,7 +512,7 @@ passage = 13
 ```
 
 - Palette entries are `#RRGGBB` (quantised to 5 bits per component) or `r,g,b` with each component 0-31 for an exact value.
-- Text categories (`msg`, `status`, `list`, `prompt`) may only use palette entries 0-3; map categories may use all sixteen, with reverse video available.
+- Text categories (`msg`, `status`, `list`, `prompt`) may only use palette entries 0-3; `log` (the pane message log), `pane_label` (the right pane status item names), `pane_value` (their values), `pane_sep` (the pane separator lines) and `pane_warn` (the warning colour) may use palette entries 0-15; HP at or below a quarter of maximum, and any hunger state (hungry / weak / faint), show their value in the `pane_warn` warning colour, in the right pane and on the normal / wide status line alike; map categories may use all sixteen, with reverse video available.
 - Missing or invalid entries fall back to the built-in defaults, entry by entry. The `mono` option overrides the whole file.
 
 ## Saving and restoring

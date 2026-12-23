@@ -43,6 +43,20 @@ the RogueForge PC Rogue 1.48 page
 (https://www.maizure.org/projects/decoded-rogue/SLIME_decoded.txt)
 -- and implemented independently for this port.
 
+## MAG and Pi image formats (specification reference only)
+
+The background image loader reads 16-colour MAG and Pi images.
+No code from any existing loader is used or transcribed: both
+decoders were written for this port from the published format
+specifications.
+
+- MAG: "MAG FORMAT BIBLE" (MAGBIBLE.DOC, 1991) by Woody RINN and
+  the Maki-chan Net, with its published errata; the specification
+  states that the format may be used freely without restriction.
+- Pi: PITECH.TXT (1991) by Yanagisawa, the author of the Pi format;
+  the document may be freely redistributed, and the author asks
+  to be credited by name, which this notice does.
+
 ## libx68k (elf2x68k runtime library)
 
 The distributed executable links runtime code from libx68k, the

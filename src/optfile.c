@@ -18,7 +18,7 @@
  * temporary file then replaces the original.  If anything fails
  * the temporary file is removed and the original kept.
  *
- * The five string options are special (see optfile.h): a
+ * The six string options are special (see optfile.h): a
  * line is written only when the user set the value
  * explicitly; otherwise saving drops any such line the
  * file already had and the built-in default applies.  An
@@ -57,6 +57,8 @@ static struct opt_item opt_items[] = {
     { "color",  OPT_STR,  0, color_file_name },
     { "wide",   OPT_BOOL, &wide,        0 },
     { "pane",   OPT_BOOL, &pane_opt,    0 },
+    { "panebg", OPT_BOOL, &panebg_opt,  0 },
+    { "bgfile", OPT_STR,  0, bg_file_name },
 };
 #define OPT_ITEM_COUNT (sizeof opt_items / sizeof opt_items[0])
 
@@ -72,6 +74,7 @@ static int name_explicit;
 static int file_explicit;
 static int mesg_explicit;
 static int color_explicit;
+static int bgfile_explicit;
 
 int optfile_fruit_explicit(void)
 {
@@ -133,6 +136,16 @@ void optfile_color_set_explicit(int explicit)
     color_explicit = explicit != 0;
 }
 
+int optfile_bgfile_explicit(void)
+{
+    return bgfile_explicit;
+}
+
+void optfile_bgfile_set_explicit(int explicit)
+{
+    bgfile_explicit = explicit != 0;
+}
+
 static int is_fruit_item(int idx)
 {
     return opt_items[idx].sval == fruit;
@@ -158,6 +171,11 @@ static int is_color_item(int idx)
     return opt_items[idx].sval == color_file_name;
 }
 
+static int is_bgfile_item(int idx)
+{
+    return opt_items[idx].sval == bg_file_name;
+}
+
 /* Items whose line is written only when set explicitly. */
 static int item_unset(int idx)
 {
@@ -165,7 +183,8 @@ static int item_unset(int idx)
 	|| (is_name_item(idx) && !name_explicit)
 	|| (is_file_item(idx) && !file_explicit)
 	|| (is_mesg_item(idx) && !mesg_explicit)
-	|| (is_color_item(idx) && !color_explicit);
+	|| (is_color_item(idx) && !color_explicit)
+	|| (is_bgfile_item(idx) && !bgfile_explicit);
 }
 
 /* ---------------- snapshot ---------------- */
@@ -181,16 +200,19 @@ void opt_snapshot_take(struct opt_snapshot *snap)
     snap->mono = mono;
     snap->wide = wide;
     snap->pane = pane_opt;
+    snap->panebg = panebg_opt;
     snap->fruit_explicit = fruit_explicit;
     snap->name_explicit = name_explicit;
     snap->file_explicit = file_explicit;
     snap->mesg_explicit = mesg_explicit;
     snap->color_explicit = color_explicit;
+    snap->bgfile_explicit = bgfile_explicit;
     strcpy(snap->name, whoami);
     strcpy(snap->fruit, fruit);
     strcpy(snap->file, file_name);
     strcpy(snap->mesg, mesg_file_name);
     strcpy(snap->color, color_file_name);
+    strcpy(snap->bgfile, bg_file_name);
 }
 
 int opt_snapshot_changed(const struct opt_snapshot *snap)
@@ -199,17 +221,19 @@ int opt_snapshot_changed(const struct opt_snapshot *snap)
 	|| snap->jump != jump || snap->step != slow_invent
 	|| snap->askme != askme || snap->passgo != passgo
 	|| snap->mono != mono || snap->wide != wide
-	|| snap->pane != pane_opt
+	|| snap->pane != pane_opt || snap->panebg != panebg_opt
 	|| snap->fruit_explicit != fruit_explicit
 	|| snap->name_explicit != name_explicit
 	|| snap->file_explicit != file_explicit
 	|| snap->mesg_explicit != mesg_explicit
 	|| snap->color_explicit != color_explicit
+	|| snap->bgfile_explicit != bgfile_explicit
 	|| strcmp(snap->name, whoami) != 0
 	|| strcmp(snap->fruit, fruit) != 0
 	|| strcmp(snap->file, file_name) != 0
 	|| strcmp(snap->mesg, mesg_file_name) != 0
-	|| strcmp(snap->color, color_file_name) != 0;
+	|| strcmp(snap->color, color_file_name) != 0
+	|| strcmp(snap->bgfile, bg_file_name) != 0;
 }
 
 /* ---------------- parsing helpers ---------------- */
@@ -338,6 +362,9 @@ static int apply_value(int idx, const char *value)
 	} else if (is_color_item(idx)) {
 	    color_explicit = 0;
 	    strcpy(it->sval, COLOR_DEFAULT_FILE);
+	} else if (is_bgfile_item(idx)) {
+	    bgfile_explicit = 0;
+	    strcpy(it->sval, PLAT_BG_DEFAULT_FILE);
 	}
 	return 1;
     }
@@ -355,6 +382,8 @@ static int apply_value(int idx, const char *value)
 	mesg_explicit = 1;
     if (is_color_item(idx))
 	color_explicit = 1;
+    if (is_bgfile_item(idx))
+	bgfile_explicit = 1;
     return 1;
 }
 
@@ -449,7 +478,7 @@ static int optfile_create(void)
  * Startup parameters override the option file for this
  * process only:
  *
- *   ROGUE52 [--]key=value ...   any of the fourteen options
+ *   ROGUE52 [--]key=value ...   any of the sixteen options
  *   ROGUE52 --wide --no-slime   bare boolean = true,
  *                               no- prefix = false
  *   ROGUE52 12345               fixed seed (unscored), as
@@ -514,6 +543,7 @@ static int *explicit_slot(int idx)
     if (is_file_item(idx)) return &file_explicit;
     if (is_mesg_item(idx)) return &mesg_explicit;
     if (is_color_item(idx)) return &color_explicit;
+    if (is_bgfile_item(idx)) return &bgfile_explicit;
     return NULL;
 }
 

@@ -21,8 +21,11 @@
  * The default file's #RRGGBB values round-trip exactly to the
  * built-in 5-bit defaults.
  *
- * UI categories (msg/status/list/prompt) are drawn via B_PUTMES and
- * may only use palette 0..3; map categories may use 0..15.
+ * UI categories (msg/status/list/prompt) are drawn via
+ * B_PUTMES and may only use palette 0..3; map categories
+ * and the pane/log categories (log/pane_label/pane_value/
+ * pane_sep/pane_warn, recoloured over all four text
+ * planes after B_PUTMES draws them) may use 0..15.
  * Category attributes are ORed with the cell's own attributes
  * (standout etc.) at render time.
  */

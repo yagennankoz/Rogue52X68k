@@ -8,6 +8,7 @@
  * top-left origin (0,0) of the 96x32 text screen.
  */
 #include <string.h>
+#include <stdlib.h>
 #include <x68k/iocs.h>
 #include <x68k/dos.h>
 #include "plat.h"
@@ -53,7 +54,8 @@ static const int default_palette_rgb[16] = {
     PLAT_RGB(24, 24, 31)	/* 15 pale blue-white */
 };
 
-/* category -> palette.  UI categories stay within 0..3.
+/* category -> palette.  UI categories stay within 0..3;
+ * pane/log categories may use 0..15.
  * The built-in default scheme matches the bundled
  * COLOR.TXT. */
 static const unsigned char default_cat_color[PLAT_CAT_MAX] = {
@@ -79,7 +81,12 @@ static const unsigned char default_cat_color[PLAT_CAT_MAX] = {
     14,				/* STICK pale yellow */
     14,				/* FOOD pale yellow */
     10,				/* AMULET light blue */
-    7				/* MAGIC magenta */
+    7,				/* MAGIC magenta */
+    3,				/* LOG white */
+    13,				/* PANE_LABEL grey */
+    3,				/* PANE_VALUE white */
+    13,				/* PANE_SEP grey */
+    2				/* PANE_WARN yellow */
 };
 
 static int palette_rgb[16];
@@ -107,6 +114,8 @@ static void ensure_colors(void)
 }
 
 static int initialised;
+static void bg_sync(void);
+void plat_strlcpy(char *dst, int size, const char *src);
 static int saved_consol_x2 = 95, saved_consol_y2 = 30;
 static int saved_palette[16];
 static int saved_fnkmod = -1;
@@ -116,8 +125,10 @@ int plat_set_cat_color(int cat, int palette)
     ensure_colors();
     if (cat < 0 || cat >= PLAT_CAT_MAX || palette < 0 || palette > 15)
 	return -1;
-    if (cat < PLAT_CAT_UI_MAX && palette > 3)
-	return -1;		/* B_PUTMES can only reach palette 0..3 */
+    if (PLAT_CAT_IS_UI(cat) && palette > 3)
+	return -1;		/* B_PUTMES reaches palette 0..3 only;
+				   pane/log runs are recoloured
+				   over all four planes instead */
     cat_color[cat] = (unsigned char)palette;
     plat_invalidate();
     return 0;
@@ -202,8 +213,8 @@ int plat_default_cat_color(int cat)
 
 int plat_default_cat_attr(int cat)
 {
-    (void)cat;
-    return 0;
+    /* the danger warning is bold yellow by default */
+    return cat == PLAT_CAT_PANE_WARN ? PLAT_ATTR_BOLD : 0;
 }
 
 void plat_set_monochrome(int on)
@@ -214,6 +225,7 @@ void plat_set_monochrome(int on)
     monochrome = on;
     if (initialised)
 	plat_apply_palette();
+    bg_sync();          /* monochrome hides the background */
     /* no plat_invalidate() -- wrefresh notices the
      * monochrome change via phys_mono and redraws every cell
      * (colour resolution changed), but skips the TVRAM plane
@@ -255,10 +267,19 @@ static int last_diff;
  * to the bottom of the log; see io.c); the logical
  * status row 23 is not drawn (the right pane carries
  * the status).  Full-screen text (pane hidden: name
- * prompt, tombstone, ranking) and the scratch window
- * (inventory, options, help) draw unshifted.  The
- * overlay is drawn by wrefresh() after the logical
- * window, diffed against pane_phys. */
+ * prompt, tombstone, ranking) draws unshifted.  The
+ * scratch window (inventory, options, help, discovery
+ * and detection lists) keeps its rows 0..22 in place
+ * while the pane is shown, but its last row -- the
+ * key guide every such screen puts there ("--Press
+ * space to continue--" and friends) -- moves to the
+ * prompt line at physical row 30, and the log
+ * separator is not overlaid on its row 22; otherwise
+ * the overlay, drawn after the logical window, would
+ * paint the log over the guide and the separator over
+ * the list's last row.  The overlay is drawn by
+ * wrefresh() after the logical window, diffed against
+ * pane_phys. */
 static struct plat_cell pane_cell[PLAT_ROWS][PLAT_COLS];
 static struct plat_cell pane_phys[PLAT_ROWS][PLAT_COLS];
 static int pane_phys_valid;
@@ -276,9 +297,12 @@ static int pane_shifted(WINDOW *win)
 }
 static int phys_row(WINDOW *win, int y)
 {
-    if (!pane_shifted(win))
-	return y;
-    return y == 0 ? 30 : y - 1;
+    if (pane_shifted(win))
+	return y == 0 ? 30 : y - 1;
+    if (plat_pane_active() && pane_shown &&
+	win == &scratch_win && y == LINES - 1)
+	return 30;	/* scratch key guide: prompt line */
+    return y;
 }
 static int is_sjis_lead(int c);
 
@@ -332,6 +356,59 @@ void plat_pane_line(int row, const char *str, int cat)
     pane_write(row, 80, 16, str, cat);
 }
 
+void plat_pane_kv(int row, const char *str,
+		  int label_cat, int value_cat, int align)
+{
+    char buf[96];
+    int i, width = 0;
+    if (row < 0 || row >= PLAT_ROWS)
+	return;
+    /* find the first ':' (0x3a cannot be a Shift_JIS
+     * second byte, so a byte scan is safe) or the
+     * fullwidth colon; label includes the colon */
+    for (i = 0; str[i]; ) {
+	unsigned char c = (unsigned char)str[i];
+	if (c == ':') {
+	    i++;
+	    width++;
+	    break;
+	}
+	if (is_sjis_lead(c) && str[i + 1]) {
+	    if (c == 0x81 && (unsigned char)str[i + 1] == 0x46) {
+		i += 2;
+		width += 2;
+		break;
+	    }
+	    i += 2;
+	    width += 2;
+	} else {
+	    i++;
+	    width++;
+	}
+    }
+    if (!str[i] && width > 0 && str[i - 1] != ':' &&
+	!(i >= 2 && (unsigned char)str[i - 2] == 0x81 &&
+	  (unsigned char)str[i - 1] == 0x46)) {
+	/* no colon: whole row is the label */
+	pane_write(row, 80, 16, str, label_cat);
+	return;
+    }
+    if (width >= 16) {
+	pane_write(row, 80, 16, str, label_cat);
+	return;
+    }
+    if (i >= (int)sizeof(buf))
+	i = sizeof(buf) - 1;
+    memcpy(buf, str, i);
+    buf[i] = '\0';
+    pane_write(row, 80, 16, buf, label_cat);
+    if (width < align)
+	width = align;
+    if (width >= 16)
+	return;
+    pane_write(row, 80 + width, 16 - width, str + i, value_cat);
+}
+
 void plat_pane_log_line(int row, const char *str, int cat)
 {
     if (row < 0 || row > 6)
@@ -378,6 +455,784 @@ void plat_pane_show(int on)
 			   message row to the bottom), so the
 			   shadow diff cannot be trusted */
     }
+    bg_sync();
+}
+
+/* ---------------- background image (MAG / Pi) ----------------
+ *
+ * A 16-colour background image decoded onto the graphics
+ * plane, which the hardware composites behind the text
+ * plane (text palette 0 is transparent).  Whenever the
+ * auto-load option is on and a file loaded successfully
+ * the image is shown in every geometry -- normal, wide,
+ * pane and the full-screen text (name prompt, tombstone,
+ * ranking) alike; the bundled image's frames are placed
+ * for the pane boundaries and simply show as decoration
+ * in the other geometries.  Monochrome hides it.
+ *
+ * The graphics plane is driven through the video
+ * registers directly, in supervisor mode: CRTC R20 bits
+ * 8-10 and video-controller R0 select the 1024x1024
+ * 16-colour real screen (the screen resolution bits are
+ * left alone), video-controller R2 bit 4 turns the
+ * 1024-dot graphics display on or off (the text and
+ * sprite bits are kept), and the 16 palette entries are
+ * written to $E82000.  GVRAM is then one linear
+ * 1024x1024 surface at $C00000, one pixel in the low
+ * nibble of each word, rows 2048 bytes apart.  The
+ * registers are written only when the image is shown or
+ * hidden, never on every redraw; the values found at the
+ * first load are put back by plat_shutdown().
+ *
+ * Both decoders write straight into GVRAM and read back
+ * from it for their copy references (a 16-colour index
+ * survives the 4-bit GVRAM word intact), so no image
+ * buffer is needed.  The area of the visible 768x512
+ * screen outside a smaller image shows palette entry 0 of
+ * the image.  The format is judged by the file contents:
+ * "MAKI02  " is read as MAG, "Pi" as Pi, so bgfile may
+ * point at either under any name.  A missing or malformed
+ * file is not an error; it simply leaves no background.
+ *
+ * MAG (MAKIchan Graphics, MAKI02) is implemented from the
+ * format specification by Woody RINN (MAKIchanNET,
+ * MAGBIBLE.DOC, 1991) and its errata: the signature, a
+ * 4-byte machine name, user name and memo ended by 0x1A,
+ * the header at the first 0x00 after it (little-endian
+ * words and longs, offsets counted from the header), a
+ * 16-colour GRB palette, then the flag-A bit stream (most
+ * significant bit first), the flag-B bytes and the pixel
+ * words.  A pixel is one word, four dots, the left dot in
+ * the high nibble; each flag nibble either takes the next
+ * pixel word (0) or copies the pixel at one of fifteen
+ * fixed relative positions.  A set flag-A bit XORs the
+ * next flag-B byte into the flag line, which otherwise
+ * repeats the line above.  The x range is stored in
+ * 8-dot units (start rounded down, end rounded up); the
+ * image is placed at its header position, which must lie
+ * inside the 1024x1024 real screen.  Palette components
+ * have their unused low bits filled with ones, so the
+ * top five bits are taken whatever the saving machine.
+ * 256-colour images are refused; the 200-line aspect flag
+ * is ignored (one stored line, one screen line).  The
+ * header stream sizes are not trusted: flag A runs to
+ * flag B, flag B to the pixel words, the pixel words to
+ * end of file.  Every copy is checked to stay inside the
+ * image.
+ *
+ * Pi is implemented from the format description by
+ * Yanagisawa (PITECH.TXT, 2nd edition, 1991): "Pi", a
+ * comment ended by 0x1A, dummy bytes ended by 0x00, a mode
+ * byte (bit 7: default palette, no palette data), the
+ * aspect ratio, the plane count (only 4, 16 colours, is
+ * accepted), a 4-byte machine name, a machine-specific
+ * block with a 2-byte size, then big-endian width and
+ * height (any size up to 1024x1024, drawn at the top-left)
+ * and a 16-colour RGB palette.  The compressed data is a
+ * bit stream, most significant bit first, over the image
+ * as one continuous run of dots, two dots at a time.  Two
+ * colours are read first; they fill two virtual lines
+ * above the image, and decoding starts at the top-left.
+ * Then a position code (00 two or four dots to the left,
+ * the latter when the two previous dots differ; 01 one
+ * line up; 10 two lines up; 110 one line up, one dot to
+ * the right; 111 one line up, one dot to the left) is
+ * followed by a length (0 = 1, 10x = 2-3, 110xx = 4-7,
+ * ...) of two-dot units copied from there -- unless the
+ * position repeats the previous one, which instead starts
+ * a run of literal dot pairs, each pair followed by a
+ * continue bit; after such a run any position may follow.
+ * A literal colour is coded as its rank (1x = 0-1, 00x =
+ * 2-3, 010xx = 4-7, 011xxx = 8-15) in a most-recently-used
+ * list kept for each colour of the dot to its left.  The
+ * description leaves some points open; they were settled
+ * against real Pi files: the two first colours only fill
+ * the virtual lines, the previous position is forgotten
+ * after a literal run, and position 0 copies from two dots
+ * left when the two previous dots are equal. */
+#define BG_GV_W 1024		/* 16-colour real screen */
+#define BG_GV_H 1024
+#define BG_VIS_W 768		/* visible part */
+#define BG_VIS_H 512
+#define BG_GVRAM ((volatile unsigned short *)0xC00000)
+#define BG_CRTC_R20H ((volatile unsigned char *)0xE80028)
+#define BG_VC_R0L ((volatile unsigned char *)0xE82401)
+#define BG_VC_R2 ((volatile unsigned short *)0xE82600)
+#define BG_GPAL ((volatile unsigned short *)0xE82000)
+static int bg_enabled;
+static int bg_loaded;
+static int bg_load_tried;
+static int bg_visible;
+static int bg_graphics_started;
+static unsigned char bg_saved_r20h;
+static unsigned char bg_saved_vc0;
+static unsigned short bg_saved_vc2;
+static unsigned short bg_saved_gpal[16];
+static int bg_palette[16];
+static char bg_filename[80];
+
+/* Buffered sequential readers: MAG reads its three streams
+ * through three of them at once, Pi uses the first. */
+struct bg_stream {
+    int fd;
+    int pos;
+    int len;
+    unsigned char buf[2048];
+};
+static struct bg_stream bg_streams[3];
+
+static void bg_stream_open(struct bg_stream *s)
+{
+    s->fd = -1;
+    s->pos = s->len = 0;
+}
+
+static void bg_stream_close(struct bg_stream *s)
+{
+    if (s->fd >= 0)
+	_dos_close(s->fd);
+    s->fd = -1;
+}
+
+static int bg_stream_get(struct bg_stream *s)
+{
+    if (s->pos >= s->len) {
+	s->len = _dos_read(s->fd, (char *)s->buf, sizeof(s->buf));
+	s->pos = 0;
+	if (s->len <= 0) {
+	    s->len = 0;
+	    return -1;
+	}
+    }
+    return s->buf[s->pos++];
+}
+
+/* Show or hide the image: the palette and the graphics
+ * display bit, with the 1024x1024 16-colour mode asserted
+ * again when showing.  Called only on a change. */
+static void bg_apply(int show)
+{
+    int i, old;
+    if (!bg_graphics_started)
+	return;
+    old = _iocs_b_super(0);
+    if (show) {
+	*BG_CRTC_R20H = 4;
+	*BG_VC_R0L = 4;
+	for (i = 0; i < 16; i++)
+	    BG_GPAL[i] = (unsigned short)bg_palette[i];
+	*BG_VC_R2 = (unsigned short)((*BG_VC_R2 & ~0x001f) | 0x0010);
+    } else
+	*BG_VC_R2 = (unsigned short)(*BG_VC_R2 & ~0x001f);
+    if (old > 0)
+	_iocs_b_super(old);
+    bg_visible = show;
+}
+
+static int bg_load(const char *filename);
+
+static void bg_sync(void)
+{
+    int want;
+    if (!initialised)
+	return;
+    /* Load as soon as the background is enabled (startup
+     * configuration, or leaving the options screen), in
+     * whatever geometry is in force.  A failed load is
+     * retried on the next configuration, so placing the
+     * file and re-entering the options screen is enough to
+     * pick it up.  The registers are touched only when the
+     * wanted visibility changes: this runs on every status
+     * line update. */
+    if (bg_enabled && !bg_loaded && !bg_load_tried &&
+	!monochrome) {
+	bg_load_tried = 1;
+	bg_loaded = bg_load(bg_filename);
+    }
+    if (!bg_graphics_started)
+	return;
+    want = bg_enabled && bg_loaded && !monochrome;
+    if (want != bg_visible)
+	bg_apply(want);
+}
+
+/* Restore the graphics registers saved when the background
+ * first started, and forget the image: the next enable
+ * decodes it again.  Called from plat_shutdown(). */
+static void bg_shutdown(void)
+{
+    int i, old;
+    if (!bg_graphics_started)
+	return;
+    old = _iocs_b_super(0);
+    *BG_VC_R2 = bg_saved_vc2;
+    *BG_CRTC_R20H = bg_saved_r20h;
+    *BG_VC_R0L = bg_saved_vc0;
+    for (i = 0; i < 16; i++)
+	BG_GPAL[i] = bg_saved_gpal[i];
+    if (old > 0)
+	_iocs_b_super(old);
+    bg_graphics_started = 0;
+    bg_visible = 0;
+    bg_loaded = 0;
+    bg_load_tried = 0;
+}
+
+/* Take over the graphics plane once, saving what
+ * plat_shutdown() restores, and keep the graphics display
+ * off while an image decodes.  The caller holds supervisor
+ * mode. */
+static void bg_graphics_start(void)
+{
+    int i;
+    if (!bg_graphics_started) {
+	bg_saved_r20h = *BG_CRTC_R20H;
+	bg_saved_vc0 = *BG_VC_R0L;
+	bg_saved_vc2 = *BG_VC_R2;
+	for (i = 0; i < 16; i++)
+	    bg_saved_gpal[i] = BG_GPAL[i];
+	bg_graphics_started = 1;
+    }
+    *BG_VC_R2 = (unsigned short)(*BG_VC_R2 & ~0x001f);
+    *BG_CRTC_R20H = 4;
+    *BG_VC_R0L = 4;
+    bg_visible = 0;
+}
+
+/* Clear the visible 768x512 area to entry 0 unless the
+ * image at (x0,y0)-(x1,y1) covers it.  Supervisor mode. */
+static void bg_clear_visible(int x0, int y0, int x1, int y1)
+{
+    int y, i;
+    if (x0 <= 0 && y0 <= 0 && x1 >= BG_VIS_W - 1 && y1 >= BG_VIS_H - 1)
+	return;
+    for (y = 0; y < BG_VIS_H; y++) {
+	volatile unsigned long *p =
+	    (volatile unsigned long *)(BG_GVRAM + y * BG_GV_W);
+	for (i = 0; i < BG_VIS_W / 2; i++)
+	    *p++ = 0;
+    }
+}
+
+static unsigned int bg_u16le(const unsigned char *p)
+{
+    return p[0] | ((unsigned int)p[1] << 8);
+}
+
+static unsigned long bg_u32le(const unsigned char *p)
+{
+    return (unsigned long)p[0] | ((unsigned long)p[1] << 8) |
+	((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24);
+}
+
+/* ---- MAG ---- */
+
+static int bg_load_mag(const char *filename)
+{
+    /* Copy sources in pixels (four dots) and lines. */
+    static const signed char copy_dx[16] = {
+	0, -1, -2, -4, 0, -1, 0, -1, -2, 0, -1, -2, 0, -1, -2, 0
+    };
+    static const signed char copy_dy[16] = {
+	0, 0, 0, 0, -1, -1, -2, -2, -2, -4, -4, -4, -8, -8, -8, -16
+    };
+    static unsigned char flags[BG_GV_W / 8];	/* one flag line */
+    long copy_off[16];
+    unsigned char head[80];	/* 32-byte header + 48-byte palette */
+    const unsigned char *h = head;
+    struct bg_stream *sa = &bg_streams[0];
+    struct bg_stream *sb = &bg_streams[1];
+    struct bg_stream *sp = &bg_streams[2];
+    int fd, ok = 0, i, n, phase, old;
+    int x0, y0, x1, y1, left, nflag, height;
+    long header, pos;
+    unsigned long flag_a_off, flag_b_off, pixel_off;
+    unsigned long flag_a_left, flag_b_left;
+
+    for (i = 0; i < 3; i++)
+	bg_stream_open(&bg_streams[i]);
+    fd = _dos_open(filename, 0);
+    if (fd < 0)
+	return 0;
+    /* The header starts at the first 0x00 after the 0x1A
+     * that ends the comment.  The scan is chunked and
+     * capped so a malformed file cannot scan forever. */
+    header = -1;
+    phase = 0;
+    pos = 0;
+    while (header < 0 && pos < 65536L) {
+	unsigned char chunk[512];
+	n = _dos_read(fd, (char *)chunk, sizeof(chunk));
+	if (n <= 0)
+	    break;
+	if (pos == 0 && (n < 12 || memcmp(chunk, "MAKI02  ", 8) != 0))
+	    break;
+	for (i = 0; i < n; i++) {
+	    if (phase == 0) {
+		if (pos + i >= 8 && chunk[i] == 0x1a)
+		    phase = 1;
+	    } else if (chunk[i] == 0) {
+		header = pos + i;
+		break;
+	    }
+	}
+	pos += n;
+    }
+    if (header < 0 || _dos_seek(fd, (int)header, 0) < 0 ||
+	_dos_read(fd, (char *)head, sizeof(head)) != (int)sizeof(head)) {
+	_dos_close(fd);
+	return 0;
+    }
+    _dos_close(fd);
+    if (h[3] & 0x80)
+	return 0;		/* 256 colours */
+    x0 = (int)bg_u16le(h + 4);
+    y0 = (int)bg_u16le(h + 6);
+    x1 = (int)bg_u16le(h + 8);
+    y1 = (int)bg_u16le(h + 10);
+    if (x1 < x0 || y1 < y0 || x1 >= BG_GV_W || y1 >= BG_GV_H)
+	return 0;
+    left = x0 & ~7;
+    nflag = (x1 >> 3) - (x0 >> 3) + 1;	/* flag bytes per line */
+    height = y1 - y0 + 1;
+    flag_a_off = bg_u32le(h + 12);
+    flag_b_off = bg_u32le(h + 16);
+    pixel_off = bg_u32le(h + 24);
+    if (flag_a_off < 80 || flag_b_off < flag_a_off ||
+	pixel_off < flag_b_off || pixel_off > 8UL * 1024 * 1024)
+	return 0;
+    flag_a_left = flag_b_off - flag_a_off;
+    flag_b_left = pixel_off - flag_b_off;
+    for (i = 0; i < 16; i++) {
+	const unsigned char *p = h + 32 + i * 3;
+	bg_palette[i] = PLAT_RGB(p[1] >> 3, p[0] >> 3, p[2] >> 3);
+	copy_off[i] = (long)copy_dx[i] * 4 + (long)copy_dy[i] * BG_GV_W;
+    }
+    {
+	unsigned long offs[3];
+	offs[0] = flag_a_off;
+	offs[1] = flag_b_off;
+	offs[2] = pixel_off;
+	for (i = 0; i < 3; i++) {
+	    bg_streams[i].fd = _dos_open(filename, 0);
+	    if (bg_streams[i].fd < 0 ||
+		_dos_seek(bg_streams[i].fd,
+			  (int)(header + (long)offs[i]), 0) < 0)
+		goto done;
+	}
+    }
+    memset(flags, 0, sizeof(flags));
+    /* GVRAM is reached in supervisor mode; the file reads
+     * in between go through DOS either way. */
+    old = _iocs_b_super(0);
+    bg_graphics_start();
+    bg_clear_visible(left, y0, (x1 & ~7) + 7, y1);
+    {
+	volatile unsigned short *row = BG_GVRAM + (long)y0 * BG_GV_W + left;
+	int y, fa = 0, fbits = 0;
+	for (y = 0; y < height; y++, row += BG_GV_W) {
+	    volatile unsigned short *dst = row;
+	    int px = 0;		/* pixel (four-dot) column */
+	    for (i = 0; i < nflag; i++) {
+		int f, half;
+		if (fbits == 0) {
+		    if (flag_a_left == 0 || (fa = bg_stream_get(sa)) < 0)
+			goto fail;
+		    flag_a_left--;
+		    fbits = 8;
+		}
+		fbits--;
+		if (fa & (1 << fbits)) {
+		    int b;
+		    if (flag_b_left == 0 || (b = bg_stream_get(sb)) < 0)
+			goto fail;
+		    flag_b_left--;
+		    flags[i] ^= (unsigned char)b;
+		}
+		f = flags[i];
+		for (half = 0; half < 2; half++, px++, dst += 4) {
+		    int a = half ? f & 15 : f >> 4;
+		    if (a == 0) {
+			int hi = bg_stream_get(sp);
+			int lo = bg_stream_get(sp);
+			if (lo < 0 || hi < 0)
+			    goto fail;
+			dst[0] = (unsigned short)(hi >> 4);
+			dst[1] = (unsigned short)(hi & 15);
+			dst[2] = (unsigned short)(lo >> 4);
+			dst[3] = (unsigned short)(lo & 15);
+		    } else {
+			volatile unsigned short *src;
+			if (px + copy_dx[a] < 0 || y + copy_dy[a] < 0)
+			    goto fail;
+			src = dst + copy_off[a];
+			dst[0] = src[0];
+			dst[1] = src[1];
+			dst[2] = src[2];
+			dst[3] = src[3];
+		    }
+		}
+	    }
+	}
+    }
+    ok = 1;
+fail:
+    if (old > 0)
+	_iocs_b_super(old);
+done:
+    for (i = 0; i < 3; i++)
+	bg_stream_close(&bg_streams[i]);
+    return ok;
+}
+
+/* ---- Pi ---- */
+
+static struct {
+    struct bg_stream *s;
+    unsigned long bits;
+    int nbits;
+    int over;		/* zero bytes supplied past end of file */
+} pi_rd;
+
+/* n bits (1..24), most significant first.  Past the end
+ * of the file zeros are supplied for a few bytes (the data
+ * should end with 32 zero bits anyway); -1 after that. */
+static long pi_bits(int n)
+{
+    while (pi_rd.nbits < n) {
+	int b = bg_stream_get(pi_rd.s);
+	if (b < 0) {
+	    if (++pi_rd.over > 8)
+		return -1;
+	    b = 0;
+	}
+	pi_rd.bits = (pi_rd.bits << 8) | (unsigned long)b;
+	pi_rd.nbits += 8;
+    }
+    pi_rd.nbits -= n;
+    return (long)((pi_rd.bits >> pi_rd.nbits) & ((1UL << n) - 1));
+}
+
+/* One bit; the common case stays inline. */
+static __inline__ int pi_bit(void)
+{
+    if (pi_rd.nbits == 0)
+	return (int)pi_bits(1);
+    pi_rd.nbits--;
+    return (int)((pi_rd.bits >> pi_rd.nbits) & 1);
+}
+
+/* Most-recently-used colour lists, one for each colour of
+ * the dot to the left; entry 0 is the most recent. */
+static unsigned char pi_mru[16][16];
+
+static int pi_color(int left)
+{
+    long b;
+    int idx, c, j;
+    unsigned char *t = pi_mru[left & 15];
+    if ((c = pi_bit()) < 0)
+	return -1;
+    if (c) {			/* 1x: 0-1 */
+	if ((c = pi_bit()) < 0)
+	    return -1;
+	idx = c;
+    } else {
+	if ((c = pi_bit()) < 0)
+	    return -1;
+	if (!c) {		/* 00x: 2-3 */
+	    if ((c = pi_bit()) < 0)
+		return -1;
+	    idx = 2 + c;
+	} else {
+	    if ((c = pi_bit()) < 0)
+		return -1;
+	    if (!c) {		/* 010xx: 4-7 */
+		if ((b = pi_bits(2)) < 0)
+		    return -1;
+		idx = 4 + (int)b;
+	    } else {		/* 011xxx: 8-15 */
+		if ((b = pi_bits(3)) < 0)
+		    return -1;
+		idx = 8 + (int)b;
+	    }
+	}
+    }
+    c = t[idx];
+    for (j = idx; j > 0; j--)
+	t[j] = t[j - 1];
+    t[0] = (unsigned char)c;
+    return c;
+}
+
+/* Position code 0-4, -1 at end of data. */
+static int pi_position(void)
+{
+    long b = pi_bits(2);
+    if (b < 0)
+	return -1;
+    if (b < 3)
+	return (int)b;		/* 00, 01, 10 */
+    b = pi_bits(1);
+    return b < 0 ? -1 : 3 + (int)b;	/* 110, 111 */
+}
+
+/* Length in two-dot units, -1 on bad data. */
+static long pi_length(void)
+{
+    int k = 0;
+    long b;
+    for (;;) {
+	int bit = pi_bit();
+	if (bit < 0)
+	    return -1;
+	if (!bit)
+	    break;
+	if (++k > 20)
+	    return -1;
+    }
+    if (k == 0)
+	return 1;
+    if ((b = pi_bits(k)) < 0)
+	return -1;
+    return (1L << k) + b;
+}
+
+static int bg_load_pi(const char *filename)
+{
+    /* 16-colour default palette (mode bit 7), R/G/B. */
+    static const unsigned char def_r[16] = {
+	0, 0, 0x70, 0x70, 0, 0, 0x70, 0x70,
+	0, 0, 0xf0, 0xf0, 0, 0, 0xf0, 0xf0
+    };
+    static const unsigned char def_g[16] = {
+	0, 0, 0, 0, 0x70, 0x70, 0x70, 0x70,
+	0, 0, 0, 0, 0xf0, 0xf0, 0xf0, 0xf0
+    };
+    static const unsigned char def_b[16] = {
+	0, 0x70, 0, 0x70, 0, 0x70, 0, 0x70,
+	0, 0xf0, 0, 0xf0, 0, 0xf0, 0, 0xf0
+    };
+    struct bg_stream *s = &bg_streams[0];
+    int c, i, j, mode, w, hgt, ok = 0, old;
+    long count, skip;
+
+    bg_stream_open(s);
+    s->fd = _dos_open(filename, 0);
+    if (s->fd < 0)
+	return 0;
+    if (bg_stream_get(s) != 'P' || bg_stream_get(s) != 'i')
+	goto done;
+    count = 0;
+    do {			/* comment */
+	c = bg_stream_get(s);
+	if (c < 0 || ++count > 65536L)
+	    goto done;
+    } while (c != 0x1a);
+    do {			/* dummy bytes */
+	c = bg_stream_get(s);
+	if (c < 0 || ++count > 65536L)
+	    goto done;
+    } while (c != 0);
+    mode = bg_stream_get(s);
+    if (mode < 0 || bg_stream_get(s) < 0 || bg_stream_get(s) < 0)
+	goto done;		/* mode, aspect n/m */
+    if (bg_stream_get(s) != 4)
+	goto done;		/* planes: 16 colours only */
+    for (i = 0; i < 4; i++)	/* machine name */
+	if (bg_stream_get(s) < 0)
+	    goto done;
+    c = bg_stream_get(s);
+    i = bg_stream_get(s);
+    if (c < 0 || i < 0)
+	goto done;
+    for (skip = ((long)c << 8) | i; skip > 0; skip--)
+	if (bg_stream_get(s) < 0)
+	    goto done;		/* machine-specific block */
+    c = bg_stream_get(s);
+    i = bg_stream_get(s);
+    j = bg_stream_get(s);
+    w = bg_stream_get(s);
+    if (c < 0 || i < 0 || j < 0 || w < 0)
+	goto done;
+    hgt = (j << 8) | w;
+    w = (c << 8) | i;
+    if (w < 4 || w > BG_GV_W || hgt < 1 || hgt > BG_GV_H)
+	goto done;
+    for (i = 0; i < 16; i++) {
+	int r, g, b;
+	if (mode & 0x80) {
+	    r = def_r[i];
+	    g = def_g[i];
+	    b = def_b[i];
+	} else {
+	    r = bg_stream_get(s);
+	    g = bg_stream_get(s);
+	    b = bg_stream_get(s);
+	    if (r < 0 || g < 0 || b < 0)
+		goto done;
+	}
+	bg_palette[i] = PLAT_RGB(r >> 3, g >> 3, b >> 3);
+    }
+    for (i = 0; i < 16; i++)
+	for (j = 0; j < 16; j++)
+	    pi_mru[i][j] = (unsigned char)((i - j) & 15);
+    pi_rd.s = s;
+    pi_rd.bits = 0;
+    pi_rd.nbits = 0;
+    pi_rd.over = 0;
+
+    old = _iocs_b_super(0);
+    bg_graphics_start();
+    bg_clear_visible(0, 0, w - 1, hgt - 1);
+    {
+	volatile unsigned short *d = BG_GVRAM;
+	int x = 0, y = 0;	/* next dot */
+	int c0, c1, last, last2, prev = -1;
+	long left = (long)w * hgt;
+	if ((c0 = pi_color(0)) < 0 || (c1 = pi_color(c0)) < 0)
+	    goto fail;
+	last2 = c0;		/* the virtual lines end ...c0 c1 */
+	last = c1;
+#define PI_PUT(col) do {						\
+	    *d++ = (unsigned short)(col);				\
+	    last2 = last;						\
+	    last = (col);						\
+	    if (++x == w) {						\
+		x = 0;							\
+		y++;							\
+		d = BG_GVRAM + (long)y * BG_GV_W;			\
+	    }								\
+	    left--;							\
+	} while (0)
+	while (left > 0) {
+	    int q = pi_position();
+	    if (q < 0)
+		goto fail;
+	    if (q == prev) {
+		/* literal dot pairs */
+		for (;;) {
+		    long more;
+		    if ((c = pi_color(last)) < 0)
+			goto fail;
+		    PI_PUT(c);
+		    if (left == 0)
+			break;
+		    if ((c = pi_color(last)) < 0)
+			goto fail;
+		    PI_PUT(c);
+		    if (left == 0)
+			break;
+		    if ((more = pi_bit()) < 0)
+			goto fail;
+		    if (!more)
+			break;
+		}
+		prev = -1;
+	    } else {
+		long len = pi_length();
+		int sx, sy;
+		volatile unsigned short *sp;
+		if (len < 0)
+		    goto fail;
+		len *= 2;
+		if (len > left)
+		    len = left;
+		/* Source dot; the image is one continuous run,
+		 * so it may wrap to the line before or after
+		 * (w >= 4, so one wrap at most).  Lines -1 and
+		 * -2 are the virtual lines. */
+		switch (q) {
+		case 0:  sx = x - (last == last2 ? 2 : 4); sy = y; break;
+		case 1:  sx = x;     sy = y - 1; break;
+		case 2:  sx = x;     sy = y - 2; break;
+		case 3:  sx = x + 1; sy = y - 1; break;
+		default: sx = x - 1; sy = y - 1; break;
+		}
+		if (sx < 0) {
+		    sx += w;
+		    sy--;
+		} else if (sx >= w) {
+		    sx -= w;
+		    sy++;
+		}
+		sp = BG_GVRAM + (long)(sy < 0 ? 0 : sy) * BG_GV_W + sx;
+		prev = q;
+		while (len-- > 0) {
+		    if (sy < 0)		/* virtual: c0 c1 c0 c1 ...;
+					   line -2 starts even, line
+					   -1 at an offset of w */
+			c = ((sx + (sy == -1 ? w : 0)) & 1) ? c1 : c0;
+		    else
+			c = *sp & 15;
+		    PI_PUT(c);
+		    sp++;
+		    if (++sx == w) {
+			sx = 0;
+			sy++;
+			sp = BG_GVRAM + (long)(sy < 0 ? 0 : sy) * BG_GV_W;
+		    }
+		}
+	    }
+	}
+#undef PI_PUT
+    }
+    ok = 1;
+fail:
+    if (old > 0)
+	_iocs_b_super(old);
+done:
+    bg_stream_close(s);
+    return ok;
+}
+
+/* The format is judged by the contents, not the name. */
+static int bg_load(const char *filename)
+{
+    unsigned char sig[8];
+    int fd, n;
+    fd = _dos_open(filename, 0);
+    if (fd < 0)
+	return 0;
+    n = _dos_read(fd, (char *)sig, sizeof(sig));
+    _dos_close(fd);
+    if (n == 8 && memcmp(sig, "MAKI02  ", 8) == 0)
+	return bg_load_mag(filename);
+    if (n >= 2 && sig[0] == 'P' && sig[1] == 'i')
+	return bg_load_pi(filename);
+    return 0;
+}
+
+int plat_bg_configure(int enabled, const char *filename)
+{
+    if (!filename || !filename[0])
+	filename = PLAT_BG_DEFAULT_FILE;
+    enabled = enabled ? 1 : 0;
+    /* Reconfiguring with the same option and file (the
+     * options screen does this on every exit) keeps the
+     * image already in GVRAM; replacing the file under
+     * the same name takes effect on the next start, or
+     * after toggling the option off and on.  A load that
+     * failed (missing or malformed file) is retried, so
+     * placing the file and re-entering the options screen
+     * picks it up without a restart. */
+    if (enabled == bg_enabled && bg_loaded &&
+	strcmp(bg_filename, filename) == 0) {
+	bg_sync();
+	return 1;
+    }
+    if (enabled != bg_enabled ||
+	strcmp(bg_filename, filename) != 0)
+	bg_loaded = 0;
+    bg_load_tried = 0;		/* (re)load, or retry a failed load */
+    bg_enabled = enabled;
+    plat_strlcpy(bg_filename, sizeof(bg_filename), filename);
+    if (bg_visible)
+	bg_apply(0);
+    bg_sync();
+    if (!enabled)
+	return 0;
+    return bg_loaded ? 1 : -1;
 }
 
 static void win_blank(WINDOW *win)
@@ -807,22 +1662,74 @@ static void tv_clear_rows(int y0, int y1)
 
 /* ---------------- B_PUTMES rendering (text rows) ---------------- */
 
+/* Recolour a run B_PUTMES has just drawn in colour 3
+ * (glyph pattern, bold/reverse already applied, in
+ * planes 0 and 1) to palette pal: copy the pattern
+ * into the planes whose colour bit is set and clear
+ * the others.  B_PUTMES itself only reaches palette
+ * 0..3 and does not clear the upper planes, so this
+ * is what lets the pane/log categories use all
+ * sixteen colours -- and what keeps a run redrawn in
+ * a low colour from keeping the upper-plane pattern
+ * of the grey (say) glyph it replaced. */
+static void tv_recolor_run(int y, int x0, int x1, int pal)
+{
+    int old = _iocs_b_super(0);
+    int p, r, x;
+    volatile unsigned char *base = TVRAM_BASE +
+	((y + PLAT_ORIGIN_Y) * 16) * TVRAM_ROWBYTES +
+	PLAT_ORIGIN_X;
+    for (r = 0; r < 16; r++) {
+	volatile unsigned char *rowp = base + r * TVRAM_ROWBYTES;
+	for (x = x0; x < x1; x++) {
+	    unsigned char pat = rowp[x];   /* plane 0 pattern */
+	    for (p = 0; p < 4; p++)
+		rowp[p * TVRAM_PLANE + x] =
+		    (pal & (1 << p)) ? pat : 0;
+	}
+    }
+    if (old > 0) _iocs_b_super(old);
+}
+
+/* Clear all four planes of a run (hidden-pane blanking:
+ * B_PUTMES spaces would leave the upper planes, and
+ * with them a grey glyph's residue, behind). */
+static void tv_clear_run(int y, int x0, int x1)
+{
+    int old = _iocs_b_super(0);
+    int p, r;
+    for (p = 0; p < 4; p++)
+	for (r = 0; r < 16; r++)
+	    memset((void *)(TVRAM_BASE + p * TVRAM_PLANE +
+			    ((y + PLAT_ORIGIN_Y) * 16 + r) *
+			    TVRAM_ROWBYTES + PLAT_ORIGIN_X + x0),
+		   0, x1 - x0);
+    if (old > 0) _iocs_b_super(old);
+}
+
 /* Draw a run of cells [x0,x1) on row y via B_PUTMES.  All cells in
- * the run share cat/attr; wide chars occupy 2 columns. */
+ * the run share cat/attr; wide chars occupy 2 columns.
+ * fullcolor (pane/log runs): the category may use palette
+ * 0..15, drawn as colour 3 and recoloured over all four
+ * planes; otherwise the B_PUTMES 0..3 limit stands. */
 static int cell_eq(const struct plat_cell *a,
 		   const struct plat_cell *b);
 static void text_run_cells(struct plat_cell *row, int y,
-			   int x0, int x1)
+			   int x0, int x1, int fullcolor)
 {
     char buf[PLAT_COLS * 2 + 1];
-    int n = 0, x, attr, pal;
+    int n = 0, x, attr, pal, rev;
     struct plat_cell *c0 = &row[x0];
     pal = monochrome ? 3 : plat_cat_color(c0->cat);
-    if (pal > 3)
+    rev = (c0->attr | plat_cat_attr(c0->cat)) & PLAT_ATTR_REVERSE;
+    if (fullcolor && rev && pal == 0)
+	pal = 3;	/* reversed black would be invisible,
+			   as in tv_cell() */
+    if (!fullcolor && pal > 3)
 	pal = 3;		/* text face cannot reach palette 4..15 */
-    attr = pal;
+    attr = fullcolor ? 3 : pal;
     if ((c0->attr | plat_cat_attr(c0->cat)) & PLAT_ATTR_BOLD) attr |= 4;
-    if ((c0->attr | plat_cat_attr(c0->cat)) & PLAT_ATTR_REVERSE) attr |= 8;
+    if (rev) attr |= 8;
     for (x = x0; x < x1; x++) {
 	unsigned short ch = row[x].ch;
 	if (ch == 0)
@@ -835,20 +1742,41 @@ static void text_run_cells(struct plat_cell *row, int y,
 	}
     }
     buf[n] = 0;
-    if (n > 0)
+    if (n > 0) {
 	_iocs_b_putmes(attr, x0 + PLAT_ORIGIN_X, y + PLAT_ORIGIN_Y,
 			       (x1 - x0) - 1, buf);
+	if (fullcolor)
+	    tv_recolor_run(y, x0, x1, pal);
+    }
 }
 
 static void text_run(WINDOW *win, int y, int x0, int x1)
 {
-    text_run_cells(win->cell[y], phys_row(win, y), x0, x1);
+    /* A pane/log category can also appear in the logical
+     * window: the status line's HP / hunger warning uses
+     * PLAT_CAT_PANE_WARN in the normal and wide geometries
+     * too, so such a run is recoloured over all four
+     * planes like a pane run and may use palette 0..15.
+     * A plain run that overwrites a cell last drawn in a
+     * pane/log category is recoloured as well, so no
+     * upper-plane pattern of the old glyph survives under
+     * the new colour. */
+    int full = PLAT_CAT_IS_PANE(win->cell[y][x0].cat);
+    int x;
+
+    if (!full && phys_valid)
+	for (x = x0; x < x1; x++)
+	    if (PLAT_CAT_IS_PANE(phys[y][x].cat)) {
+		full = 1;
+		break;
+	    }
+    text_run_cells(win->cell[y], phys_row(win, y), x0, x1, full);
 }
 
 /* Draw the pane overlay rows/columns outside the logical
  * window, diffed against pane_phys.  Hidden pane = blank
  * cells, so showing/hiding repaints through the diff. */
-static int pane_refresh(int full)
+static int pane_refresh(int full, WINDOW *win)
 {
     int y, x, diff = 0;
     if (!plat_pane_active())
@@ -862,8 +1790,18 @@ static int pane_refresh(int full)
 	 * Rows 22..23 on the left belong to the logical
 	 * window then (quit message, tombstone press-space
 	 * line); blanking them here, after the logical
-	 * redraw, would erase that text. */
-	int x0 = (pane_shown ? (y >= 22 && y <= 29)
+	 * redraw, would erase that text.  While the
+	 * scratch window is on screen its row 22 is the
+	 * list's last row, so the separator is not
+	 * overlaid there either (the log rows below it
+	 * still draw; the scratch key guide itself sits
+	 * on the prompt line, row 30 -- see phys_row).
+	 * Switching windows always forces a full redraw
+	 * (phys_win changes), so the separator is
+	 * repainted on return to the game window even
+	 * though pane_phys records it as drawn here. */
+	int x0 = (pane_shown ? (y >= 22 && y <= 29 &&
+				!(win == &scratch_win && y == 22))
 			     : (y >= 24)) ? 0 : 80;
 	x = x0;
 	while (x < PLAT_COLS) {
@@ -895,14 +1833,14 @@ static int pane_refresh(int full)
 		pane_cell[y][x].ch == 0)
 		x++;
 	    if (pane_shown) {
-		text_run_cells(pane_cell[y], y, run0, x);
+		/* pane/log categories may use palette
+		 * 0..15 (fullcolor recolour) */
+		text_run_cells(pane_cell[y], y, run0, x, 1);
 	    } else {
-		/* blank run: draw spaces in the message cat */
-		static struct plat_cell blank_row[PLAT_COLS];
-		int i;
-		for (i = 0; i < PLAT_COLS; i++)
-		    pane_blank_cell(&blank_row[i], PLAT_CAT_MSG);
-		text_run_cells(blank_row, y, run0, x);
+		/* blank run: clear all four planes, so
+		 * no upper-plane residue of a full-colour
+		 * pane glyph survives the hiding */
+		tv_clear_run(y, run0, x);
 	    }
 	    diff += x - run0;
 	}
@@ -1093,7 +2031,7 @@ int wrefresh(WINDOW *win)
 	    }
 	}
     }
-    diff += pane_refresh(full);
+    diff += pane_refresh(full, win);
     memcpy(phys, win->cell, sizeof(phys));
     phys_valid = 1;
     phys_win = win;
@@ -1109,7 +2047,12 @@ int refresh(void) { return wrefresh(stdscr); }
 
 void plat_redraw_current(void)
 {
-    if (!initialised || !phys_valid || !phys_win)
+    /* phys_valid is not required: color_load() invalidates
+     * both shadows (logical and pane) before asking for
+     * this redraw, and clearok makes wrefresh() repaint
+     * every cell, pane overlay included, resolving each
+     * cell's category against the new colours. */
+    if (!initialised || !phys_win)
 	return;
     phys_win->clearok = 1;	/* full redraw with the new colours */
     wrefresh(phys_win);
@@ -1163,6 +2106,7 @@ void plat_set_geometry(int mode)
     scratch_win.text_rows = 0;
     stdscr_win.clearok = 1;
     scratch_win.clearok = 1;
+    bg_sync();          /* background shows in every geometry */
 }
 
 /* ---------------- lifecycle ---------------- */
@@ -1216,6 +2160,7 @@ int plat_init(void)
     }
     initialised = 1;
     plat_key_scan_init();
+    bg_sync();
     return 0;
 }
 
@@ -1225,6 +2170,7 @@ void plat_shutdown(void)
     if (!initialised)
 	return;
     plat_caret_hide();
+    bg_shutdown();      /* restore graphics mode/palette */
     old = _iocs_b_super(0);
     tv_clear_rows(0, phys_rows - 1);
     if (old > 0) _iocs_b_super(old);

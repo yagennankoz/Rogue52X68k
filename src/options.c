@@ -62,15 +62,19 @@ OPTION	optlist[] = {
     {"wide",	 MESG(894),
 		(int *) &wide,		put_bool,	get_bool	},
     {"pane",	 MESG(960),
-		(int *) &pane_opt,	put_bool,	get_bool	}
+		(int *) &pane_opt,	put_bool,	get_bool	},
+    {"panebg",	 MESG(993),
+		(int *) &panebg_opt,	put_bool,	get_bool	},
+    {"bgfile",	 MESG(994),
+		(int *) bg_file_name, put_str,	get_str		}
 };
 
 /*
  * option:
  *	Set options from the terminal.
  *
- * A selectable-list screen covering fourteen
- * items (a-n): each row is
+ * A selectable-list screen covering sixteen
+ * items (a-p): each row is
  * lettered, a letter toggles a boolean in place or opens a
  * string edit on the message line (msg(prompt) + edit_str on
  * stdscr: the current value is shown for editing, BS erases,
@@ -78,7 +82,7 @@ OPTION	optlist[] = {
  * Values are
  * yes/no.  Only lowercase letters are accepted; anything
  * else just redraws.  Persistence covers all
- * fourteen items.  Mono applies at
+ * sixteen items.  Mono applies at
  * once on toggle; the message/colour definitions are reloaded
  * on every leaving (so same-name file edits apply),
  * and the option-file write-back happens on leaving if any
@@ -256,6 +260,8 @@ option()
 		    optfile_mesg_set_explicit);
     settle_file_opt(color_file_name, snap.color, COLOR_DEFAULT_FILE,
 		    optfile_color_set_explicit);
+    settle_file_opt(bg_file_name, snap.bgfile, PLAT_BG_DEFAULT_FILE,
+		    optfile_bgfile_set_explicit);
     name_is_default = !optfile_name_explicit()
 	&& strcmp(whoami, MESG(5)) == 0;
     if (mesg_load(mesg_file_name) < 0)
@@ -273,7 +279,15 @@ option()
     else
     {
 	x68k_status_reset();	/* status line in new language */
-	x68k_log_clear();	/* log in the old language */
+	/* The log ring is kept across this screen: the
+	 * definitions are reloaded on every exit, and
+	 * clearing here would erase the history even when
+	 * nothing but, say, a colour was touched.  Only a
+	 * different message file (a language switch) drops
+	 * the old-language log.  Same-name edits keep the
+	 * lines already recorded, in their old wording. */
+	if (strcmp(mesg_file_name, snap.mesg) != 0)
+	    x68k_log_clear();
 	if (!optfile_fruit_explicit())
 	    strcpy(fruit, MESG(2));
 	if (name_is_default)
@@ -343,6 +357,22 @@ option()
 				   : PLAT_GEOM_NORMAL);
 	x68k_status_reset();
 	status();
+    }
+    /* Background auto-load / file name apply at once too,
+     * in every geometry.  A missing or malformed image
+     * leaves no background; say so, since the failure is
+     * otherwise silent (the file is looked up in the
+     * current directory, like the definition files). */
+    if (plat_bg_configure(panebg_opt, bg_file_name) < 0 &&
+	!nerrors)
+    {
+	plat_format(errors[0], MAXSTR + 32, MESG(878),
+		    bg_file_name);
+	opt_draw_list(errors, 1, FALSE);
+	mvwaddstr(hw, LINES - 1, 0, MESG(79));
+	wclrtoeol(hw);
+	wrefresh(hw);
+	wait_for(' ');
     }
     clearok(curscr, TRUE);
     x68k_log_discard();
@@ -733,7 +763,7 @@ WINDOW *win;
  *	Edit a string option on the options screen, starting
  *	from its current value.  Erasing everything and
  *	confirming yields the empty string only when
- *	allow_empty (all five string options, where empty
+ *	allow_empty (all six string options, where empty
  *	means unset and option() puts the default back);
  *	otherwise an empty or all-blank result keeps the old
  *	value.  ESC cancels and keeps the old value.

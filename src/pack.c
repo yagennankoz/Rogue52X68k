@@ -437,8 +437,8 @@ picky_inven()
  * get_item:
  *	Pick something out of a pack for a purpose
  */
-THING *
-get_item(purpose, type)
+static THING *
+get_item2(purpose, type)
 char *purpose;
 int type;
 {
@@ -523,6 +523,36 @@ int type;
 	}
     }
     return NULL;
+}
+
+/*
+ * get_item / get_item_throw: get_item2 with the pane
+ * candidate list up for the duration of the prompt.
+ * The throw form lists missile weapons only (arrow,
+ * dagger, dart, bolt, spear), apart from the wielded
+ * weapon; other commands list their object type.
+ */
+THING *
+get_item(purpose, type)
+char *purpose;
+int type;
+{
+    THING *obj;
+    x68k_pane_list(purpose, type, FALSE);
+    obj = get_item2(purpose, type);
+    x68k_pane_list_clear();
+    return obj;
+}
+
+THING *
+get_item_throw(purpose)
+char *purpose;
+{
+    THING *obj;
+    x68k_pane_list(purpose, WEAPON, TRUE);
+    obj = get_item2(purpose, WEAPON);
+    x68k_pane_list_clear();
+    return obj;
 }
 
 /*

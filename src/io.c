@@ -158,7 +158,7 @@ static void log_redraw(void)
     int i;
     if (!plat_pane_active())
 	return;
-    plat_pane_log_sep(MESG(981), PLAT_CAT_PROMPT);
+    plat_pane_log_sep(MESG(981), PLAT_CAT_PANE_SEP);
     for (i = 0; i < LOG_ROWS; i++) {
 	int idx = log_total() - LOG_ROWS - log_view + i;
 	char buf[96];
@@ -193,7 +193,7 @@ static void log_redraw(void)
 		buf[pad] = ' ';
 	    strcpy(buf + 79 - ml, mark);
 	}
-	plat_pane_log_line(i, buf, PLAT_CAT_MSG);
+	plat_pane_log_line(i, buf, PLAT_CAT_LOG);
     }
 }
 
@@ -252,10 +252,17 @@ static void log_add_keep(const char *str)
  * bottom line without ever reaching the log. */
 void x68k_log_commit(void)
 {
-    if (log_current_valid && !log_current_prompt)
-	log_add_keep(log_current);
+    int commit = log_current_valid && !log_current_prompt;
+    /* Clear the standing flag before adding: log_add
+     * redraws the log, and with the flag still set the
+     * redraw counts the message twice (ring copy plus
+     * standing line) -- visible on any list screen
+     * opened as the first command, whose refresh draws
+     * the overlay cells this redraw left behind. */
     log_current_valid = 0;
     log_current_prompt = 0;
+    if (commit)
+	log_add_keep(log_current);
 }
 
 /* Erasing a prompt: the standing line is a prompt,
@@ -424,9 +431,14 @@ endmsg()
     if (islower((unsigned char)msgbuf[0]) && msgbuf[1] != ')')
 	msgbuf[0] = toupper((unsigned char)msgbuf[0]);
     plat_wset_cat(stdscr, PLAT_CAT_MSG);
-    if (plat_pane_shown() && !prompt) {
+    if (plat_pane_active() && !prompt) {
 	/* a real message goes straight to the bottom of
-	 * the log (below); the prompt line stays blank */
+	 * the log (below); the prompt line stays blank.
+	 * Active, not merely shown: the greeting is posted
+	 * while the pane is still hidden (status() shows
+	 * it), and writing it on logical row 0 as well
+	 * would put a second copy on the prompt line when
+	 * the pane appears, above the log's own copy. */
 	move(0, 0);
 	clrtoeol();
     } else {
@@ -876,7 +888,7 @@ int ch;
  *	Display the important stats line.  Keep the cursor where it was.
  */
 static int st_hpwidth = 0, st_hungry;
-static int st_lvl, st_pur = -1, st_hp, st_ac = 0;
+static int st_lvl, st_pur = -1, st_hp, st_maxhp, st_ac = 0;
 static str_t st_str;
 static long st_exp = 0;
 
@@ -884,11 +896,242 @@ void x68k_status_reset(void)
 {
     st_pur = -1;
     st_hp = 0;
+    st_maxhp = 0;
     st_lvl = 0;
 }
 
 extern char *inv_name();
 extern int pack_char();
+extern char *num();
+int status();
+
+/* Pane command list: while an item prompt (get_item) is
+ * up, the empty right-pane area below the equipment
+ * list lists the candidate objects for that command
+ * in short form.  status() renders it; get_item sets it
+ * on entry and clears it on every exit, so cancelling
+ * or choosing returns the pane to its standing form
+ * (status, equipment, help hint). */
+static int pane_list_active;
+static int pane_list_type;
+static int pane_list_missile;
+static const char *pane_list_purpose;
+
+void x68k_pane_list(const char *purpose, int type, int missile)
+{
+    pane_list_active = 1;
+    pane_list_purpose = purpose;
+    pane_list_type = type;
+    pane_list_missile = missile;
+    if (plat_pane_active())
+	status();
+}
+
+void x68k_pane_list_clear(void)
+{
+    if (!pane_list_active)
+	return;
+    pane_list_active = 0;
+    if (plat_pane_active())
+	status();
+}
+
+static int pane_list_match(THING *obj)
+{
+    if (pane_list_missile)
+	return obj->o_type == WEAPON &&
+	    (obj->o_flags & ISMISL) && obj != cur_weapon;
+    if (!pane_list_type)
+	return 1;
+    if (pane_list_type == CALLABLE)
+	return obj->o_type == SCROLL || obj->o_type == POTION ||
+	    obj->o_type == RING || obj->o_type == STICK;
+    return obj->o_type == pane_list_type;
+}
+
+/* Short object name for the 16-column pane: the command
+ * already says the category, so a potion is just its
+ * name and colour, a scroll its name or title, a stick
+ * its name and charges (material while unidentified),
+ * a ring its name or stone.  Stack count is appended
+ * as " xN" by the caller. */
+static void pane_short(THING *obj, char *buf, int size)
+{
+    switch (obj->o_type) {
+    case POTION:
+	if (p_know[(int) obj->o_which])
+	    plat_format(buf, size, "%s(%s)",
+			p_magic[(int) obj->o_which].mi_name,
+			p_colors[(int) obj->o_which]);
+	else if (p_guess[(int) obj->o_which])
+	    plat_format(buf, size, "%s(%s)",
+			p_guess[(int) obj->o_which],
+			p_colors[(int) obj->o_which]);
+	else
+	    plat_strlcpy(buf, size, p_colors[(int) obj->o_which]);
+	break;
+    case SCROLL:
+	if (s_know[(int) obj->o_which])
+	    plat_strlcpy(buf, size, s_magic[(int) obj->o_which].mi_name);
+	else if (s_guess[(int) obj->o_which])
+	    plat_strlcpy(buf, size, s_guess[(int) obj->o_which]);
+	else
+	    plat_strlcpy(buf, size, s_names[(int) obj->o_which]);
+	break;
+    case STICK:
+	if (ws_know[(int) obj->o_which])
+	    plat_format(buf, size, "%s%s",
+			ws_magic[(int) obj->o_which].mi_name,
+			charge_str(obj));
+	else if (ws_guess[(int) obj->o_which])
+	    plat_strlcpy(buf, size, ws_guess[(int) obj->o_which]);
+	else
+	    plat_strlcpy(buf, size, ws_made[(int) obj->o_which]);
+	break;
+    case RING:
+	if (r_know[(int) obj->o_which])
+	    plat_format(buf, size, "%s%s",
+			r_magic[(int) obj->o_which].mi_name,
+			ring_num(obj));
+	else if (r_guess[(int) obj->o_which])
+	    plat_strlcpy(buf, size, r_guess[(int) obj->o_which]);
+	else
+	    plat_strlcpy(buf, size, r_stones[(int) obj->o_which]);
+	break;
+    case WEAPON:
+	if (obj->o_flags & ISKNOW)
+	    plat_format(buf, size, "%s%s",
+			num(obj->o_hplus, obj->o_dplus, WEAPON),
+			w_names[(int) obj->o_which]);
+	else
+	    plat_strlcpy(buf, size, w_names[(int) obj->o_which]);
+	break;
+    case ARMOR:
+	if (obj->o_flags & ISKNOW)
+	    plat_format(buf, size, "%s%s",
+			num(a_class[(int) obj->o_which] - obj->o_ac,
+			    0, ARMOR),
+			a_names[(int) obj->o_which]);
+	else
+	    plat_strlcpy(buf, size, a_names[(int) obj->o_which]);
+	break;
+    case FOOD:
+	plat_strlcpy(buf, size,
+		     obj->o_which == 1 ? fruit : MESG(43));
+	break;
+    case AMULET:
+	plat_strlcpy(buf, size, MESG(47));
+	break;
+    default:
+	plat_strlcpy(buf, size, inv_name(obj, FALSE));
+	break;
+    }
+}
+
+
+/* Last occurrence of needle in hay, or NULL.  The hunger
+ * state word sits at the end of the status line, so the
+ * last match is the state even if the same word turns up
+ * in a label. */
+static const char *status_find_last(const char *hay, const char *needle)
+{
+    const char *found = NULL, *p = hay;
+
+    if (*needle == '\0')
+	return NULL;
+    while ((p = strstr(p, needle)) != NULL) {
+	found = p;
+	p++;
+    }
+    return found;
+}
+
+/* Write buf[start..end) on stdscr in colour category cat. */
+static void status_write_span(const char *buf, int start, int end, int cat)
+{
+    char piece[256];
+    int n = end - start;
+
+    if (n <= 0)
+	return;
+    if (n > (int) sizeof(piece) - 1)
+	n = (int) sizeof(piece) - 1;
+    memcpy(piece, buf + start, n);
+    piece[n] = '\0';
+    plat_wset_cat(stdscr, cat);
+    addstr(piece);
+}
+
+/* The normal / wide status line, with the HP field and
+ * the hunger state in the warning colour while they are
+ * in danger -- the same pane_warn category and the same
+ * thresholds as the right pane (HP at or below a quarter
+ * of maximum; any hunger state).  The line is formatted
+ * whole from its definition (69) first, then written in
+ * spans: the HP field is the "%*d(%*d)" text the
+ * definition places, the hunger state is its last word.
+ * A definition that formats those fields differently
+ * simply finds no span and the line stays one colour. */
+static void status_line(const char *state)
+{
+    char buf[256], hpbuf[32];
+    int len, nwarn = 0, i, pos;
+    int warn_start[2], warn_end[2];
+
+    plat_format(buf, sizeof(buf), MESG(69),
+		level, purse, st_hpwidth, pstats.s_hpt,
+		st_hpwidth, max_hp,
+		pstats.s_str, max_stats.s_str,
+		cur_armor != NULL ? cur_armor->o_ac : pstats.s_arm,
+		pstats.s_lvl, pstats.s_exp, state);
+    len = strlen(buf);
+    if (pstats.s_hpt * 4 <= max_hp) {
+	const char *p;
+
+	plat_format(hpbuf, sizeof(hpbuf), "%*d(%*d)",
+		    st_hpwidth, pstats.s_hpt, st_hpwidth, max_hp);
+	p = strstr(buf, hpbuf);
+	if (p != NULL) {
+	    warn_start[nwarn] = p - buf;
+	    warn_end[nwarn] = warn_start[nwarn] + strlen(hpbuf);
+	    nwarn++;
+	}
+    }
+    if (hungry_state) {
+	const char *p = status_find_last(buf, state);
+
+	if (p != NULL) {
+	    warn_start[nwarn] = p - buf;
+	    warn_end[nwarn] = warn_start[nwarn] + strlen(state);
+	    nwarn++;
+	}
+    }
+    /* order the spans and merge any overlap */
+    if (nwarn == 2 && warn_start[1] < warn_start[0]) {
+	int t = warn_start[0];
+
+	warn_start[0] = warn_start[1];
+	warn_start[1] = t;
+	t = warn_end[0];
+	warn_end[0] = warn_end[1];
+	warn_end[1] = t;
+    }
+    if (nwarn == 2 && warn_start[1] < warn_end[0]) {
+	if (warn_end[1] > warn_end[0])
+	    warn_end[0] = warn_end[1];
+	nwarn = 1;
+    }
+    pos = 0;
+    for (i = 0; i < nwarn; i++) {
+	status_write_span(buf, pos, warn_start[i], PLAT_CAT_STATUS);
+	status_write_span(buf, warn_start[i], warn_end[i],
+			  PLAT_CAT_PANE_WARN);
+	pos = warn_end[i];
+    }
+    status_write_span(buf, pos, len, PLAT_CAT_STATUS);
+    plat_wset_cat(stdscr, PLAT_CAT_STATUS);
+}
+
 
 status()
 {
@@ -899,7 +1142,8 @@ status()
     };
 
     if (!plat_pane_active()
-	&& st_hp == pstats.s_hpt && st_exp == pstats.s_exp && st_pur == purse
+	&& st_hp == pstats.s_hpt && st_maxhp == max_hp
+	&& st_exp == pstats.s_exp && st_pur == purse
 	&& st_ac == (cur_armor != NULL ? cur_armor->o_ac : pstats.s_arm)
 	&& st_str == pstats.s_str && st_lvl == level && st_hungry == hungry_state)
 	    return;
@@ -907,38 +1151,80 @@ status()
     if (plat_pane_active())
     {
 	/* Right pane: status one item per row, equipment,
-	 * key help.  The logical status row is not drawn
+	 * command candidate list, help hint.  The logical status row is not drawn
 	 * (plat skips it), so nothing is duplicated.  This
 	 * runs on every status() call -- equipment and name
 	 * changes do not move the cached stats above, and
 	 * the pane diff in wrefresh() keeps it cheap. */
 	char buf[96];
-	int i;
+	int i, align = 0;
+	/* value column: widest status label, capped at
+	 * 7 so a long user-defined label does not push
+	 * every value halfway across the pane; at least
+	 * HP / strength / armour line up */
+	{
+	    static const char *label_fmt[8] = {
+		MESG(961), MESG(962), MESG(963), MESG(964),
+		MESG(965), MESG(966), MESG(989), MESG(969)
+	    };
+	    for (i = 0; i < 8; i++) {
+		const unsigned char *p =
+		    (const unsigned char *) label_fmt[i];
+		int w = 0;
+		while (*p && *p != ':') {
+		    if ((*p >= 0x81 && *p <= 0x9f) ||
+			(*p >= 0xe0 && *p <= 0xfc)) {
+			p += p[1] ? 2 : 1;
+			w += 2;
+		    } else {
+			p++;
+			w++;
+		    }
+		}
+		if (*p == ':')
+		    w++;
+		if (w > align)
+		    align = w;
+	    }
+	    if (align > 7)
+		align = 7;
+	}
 	plat_pane_show(1);
 	plat_format(buf, sizeof(buf), MESG(961), whoami);
-	plat_pane_line(0, buf, PLAT_CAT_STATUS);
+	plat_pane_kv(0, buf, PLAT_CAT_PANE_LABEL,
+		     PLAT_CAT_PANE_VALUE, align);
 	plat_format(buf, sizeof(buf), MESG(962), level);
-	plat_pane_line(1, buf, PLAT_CAT_STATUS);
-	plat_format(buf, sizeof(buf), MESG(988), max_level);
-	plat_pane_line(2, buf, PLAT_CAT_STATUS);
+	plat_pane_kv(1, buf, PLAT_CAT_PANE_LABEL,
+		     PLAT_CAT_PANE_VALUE, align);
 	plat_format(buf, sizeof(buf), MESG(963), purse);
-	plat_pane_line(3, buf, PLAT_CAT_STATUS);
+	plat_pane_kv(2, buf, PLAT_CAT_PANE_LABEL,
+		     PLAT_CAT_PANE_VALUE, align);
 	plat_format(buf, sizeof(buf), MESG(964),
 		    pstats.s_hpt, max_hp);
-	plat_pane_line(4, buf, PLAT_CAT_STATUS);
+	/* HP at or below a quarter of maximum is danger */
+	plat_pane_kv(3, buf, PLAT_CAT_PANE_LABEL,
+		     pstats.s_hpt * 4 <= max_hp
+		     ? PLAT_CAT_PANE_WARN : PLAT_CAT_PANE_VALUE, align);
 	plat_format(buf, sizeof(buf), MESG(965),
 		    pstats.s_str, max_stats.s_str);
-	plat_pane_line(5, buf, PLAT_CAT_STATUS);
+	plat_pane_kv(4, buf, PLAT_CAT_PANE_LABEL,
+		     PLAT_CAT_PANE_VALUE, align);
 	plat_format(buf, sizeof(buf), MESG(966),
 	    cur_armor != NULL ? cur_armor->o_ac : pstats.s_arm);
-	plat_pane_line(6, buf, PLAT_CAT_STATUS);
-	plat_format(buf, sizeof(buf), MESG(967), pstats.s_lvl);
-	plat_pane_line(7, buf, PLAT_CAT_STATUS);
-	plat_format(buf, sizeof(buf), MESG(968), pstats.s_exp);
-	plat_pane_line(8, buf, PLAT_CAT_STATUS);
+	plat_pane_kv(5, buf, PLAT_CAT_PANE_LABEL,
+		     PLAT_CAT_PANE_VALUE, align);
+	/* level/experience in one row, as on the
+	 * normal status line */
+	plat_format(buf, sizeof(buf), MESG(989),
+		    pstats.s_lvl, pstats.s_exp);
+	plat_pane_kv(6, buf, PLAT_CAT_PANE_LABEL,
+		     PLAT_CAT_PANE_VALUE, align);
 	plat_format(buf, sizeof(buf), MESG(969),
 	    hungry_state ? state_name[hungry_state] : MESG(970));
-	plat_pane_line(9, buf, PLAT_CAT_STATUS);
+	/* hungry / weak / faint are all danger */
+	plat_pane_kv(7, buf, PLAT_CAT_PANE_LABEL,
+		     hungry_state ? PLAT_CAT_PANE_WARN
+				  : PLAT_CAT_PANE_VALUE, align);
 	buf[0] = '\0';
 	/* bounded appends: a user definition can make each
 	 * of these 63 bytes, far past the 16-column pane */
@@ -962,45 +1248,81 @@ status()
 	    plat_strlcat(buf, sizeof(buf), MESG(987));
 	plat_strlcat(buf, sizeof(buf), " ");
 	}
-	plat_pane_line(10, buf, PLAT_CAT_STATUS);
-	plat_pane_line(11, "", PLAT_CAT_STATUS);
-	plat_pane_sep(12, MESG(971), PLAT_CAT_PROMPT);
-	{
-	    THING *slots[4];
-	    slots[0] = cur_weapon;
-	    slots[1] = cur_armor;
-	    slots[2] = cur_ring[LEFT];
-	    slots[3] = cur_ring[RIGHT];
-	    for (i = 0; i < 4; i++) {
-		if (slots[i] != NULL) {
-		    plat_format(buf, sizeof(buf), "%c) %s",
-				pack_char(slots[i]),
-				inv_name(slots[i], FALSE));
-		    plat_pane_line(13 + i, buf, PLAT_CAT_LIST);
-		} else
-		    plat_pane_line(13 + i, "", PLAT_CAT_LIST);
+	plat_pane_line(8, buf, PLAT_CAT_PANE_VALUE);
+	plat_pane_line(9, "", PLAT_CAT_PANE_VALUE);
+	plat_pane_sep(10, MESG(971), PLAT_CAT_PANE_SEP);
+	/* Equipment, one slot per row and no pack letters:
+	 * weapon, armour, left ring, right ring.  An empty
+	 * slot stays blank so the rows never move.  The
+	 * ring rows carry a hand label; weapon and armour
+	 * names say what they are.  All four rows stay up
+	 * while a candidate list is shown below them. */
+	if (cur_weapon != NULL) {
+	    pane_short(cur_weapon, buf, sizeof(buf));
+	    plat_pane_line(11, buf, PLAT_CAT_PANE_VALUE);
+	} else
+	    plat_pane_line(11, "", PLAT_CAT_PANE_VALUE);
+	if (cur_armor != NULL) {
+	    pane_short(cur_armor, buf, sizeof(buf));
+	    plat_pane_line(12, buf, PLAT_CAT_PANE_VALUE);
+	} else
+	    plat_pane_line(12, "", PLAT_CAT_PANE_VALUE);
+	for (i = 0; i < 2; i++) {
+	    if (cur_ring[i] != NULL) {
+		char name[80];
+		pane_short(cur_ring[i], name, sizeof(name));
+		plat_format(buf, sizeof(buf),
+			    i == LEFT ? MESG(991) : MESG(992), name);
+		plat_pane_kv(13 + i, buf, PLAT_CAT_PANE_LABEL,
+			     PLAT_CAT_PANE_VALUE, 3);
+	    } else
+		plat_pane_line(13 + i, "", PLAT_CAT_PANE_VALUE);
+	}
+	plat_pane_line(15, "", PLAT_CAT_PANE_VALUE);
+	if (pane_list_active) {
+	    THING *obj;
+	    int row = 17, total = 0;
+	    plat_pane_sep(16, pane_list_purpose,
+			  PLAT_CAT_PANE_SEP);
+	    for (obj = pack; obj != NULL; obj = next(obj))
+		if (pane_list_match(obj))
+		    total++;
+	    for (obj = pack; obj != NULL && row <= 28;
+		 obj = next(obj)) {
+		char name[80];
+		if (!pane_list_match(obj))
+		    continue;
+		if (row == 28 && total > 12) {
+		    plat_format(buf, sizeof(buf), "+%d",
+				total - 11);
+		    plat_pane_line(row++, buf,
+				   PLAT_CAT_PANE_VALUE);
+		    break;
 		}
+		pane_short(obj, name, sizeof(name));
+		if (obj->o_count > 1)
+		    plat_format(buf, sizeof(buf), "%c) %s x%d",
+				pack_char(obj), name,
+				obj->o_count);
+		else
+		    plat_format(buf, sizeof(buf), "%c) %s",
+				pack_char(obj), name);
+		plat_pane_line(row++, buf, PLAT_CAT_PANE_VALUE);
+	    }
+	    while (row <= 28)
+		plat_pane_line(row++, "", PLAT_CAT_PANE_VALUE);
+	} else {
+	    for (i = 16; i <= 28; i++)
+		plat_pane_line(i, "", PLAT_CAT_PANE_VALUE);
 	}
-	plat_pane_line(17, "", PLAT_CAT_STATUS);
-	plat_pane_sep(18, MESG(972), PLAT_CAT_PROMPT);
-	{
-	    static const char *key_lines[8];
-	    key_lines[0] = MESG(973); key_lines[1] = MESG(974);
-	    key_lines[2] = MESG(975); key_lines[3] = MESG(976);
-	    key_lines[4] = MESG(977); key_lines[5] = MESG(978);
-	    key_lines[6] = MESG(979); key_lines[7] = MESG(980);
-	    for (i = 0; i < 8; i++)
-		plat_pane_line(19 + i, key_lines[i], PLAT_CAT_LIST);
-	}
-	plat_pane_line(27, "", PLAT_CAT_STATUS);
-	plat_pane_line(28, slime_mode ? MESG(958) : "",
-		       PLAT_CAT_STATUS);
-	plat_pane_line(29, "", PLAT_CAT_STATUS);
-	plat_pane_line(30, "", PLAT_CAT_STATUS);
+	plat_pane_line(29, slime_mode ? MESG(958) : "",
+		       PLAT_CAT_PANE_VALUE);
+	plat_pane_line(30, MESG(990), PLAT_CAT_PANE_VALUE);
 	log_redraw();
 	st_lvl = level;
 	st_pur = purse;
 	st_hp = pstats.s_hpt;
+	st_maxhp = max_hp;
 	st_str = pstats.s_str;
 	st_exp = pstats.s_exp;
 	st_ac = (cur_armor != NULL ? cur_armor->o_ac
@@ -1010,24 +1332,19 @@ status()
     }
 
     getyx(stdscr, oy, ox);
-    if (st_hp != max_hp)
-    {
-	temp = st_hp = max_hp;
-	for (st_hpwidth = 0; temp; st_hpwidth++)
-	    temp /= 10;
-    }
-    plat_wset_cat(stdscr, PLAT_CAT_STATUS);
+    temp = max_hp;
+    for (st_hpwidth = 0; temp; st_hpwidth++)
+	temp /= 10;
+    if (st_hpwidth == 0)
+	st_hpwidth = 1;
     move(LINES - 1, 0);
-    printw(MESG(69),
-	    level, purse, st_hpwidth, pstats.s_hpt, st_hpwidth, max_hp,
-	    pstats.s_str, max_stats.s_str,
-	    cur_armor != NULL ? cur_armor->o_ac : pstats.s_arm, pstats.s_lvl,
-	    pstats.s_exp, state_name[hungry_state]);
+    status_line(state_name[hungry_state]);
 
     clrtoeol();
     st_lvl = level;
     st_pur = purse;
     st_hp = pstats.s_hpt;
+    st_maxhp = max_hp;
     st_str = pstats.s_str;
     st_exp = pstats.s_exp;
     st_ac = (cur_armor != NULL ? cur_armor->o_ac : pstats.s_arm);

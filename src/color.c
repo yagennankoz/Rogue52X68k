@@ -23,7 +23,8 @@ static const char *cat_names[PLAT_CAT_MAX] = {
     "wall", "floor", "passage", "door", "stairs", "trap",
     "player", "monster", "detected", "gold",
     "weapon", "armor", "potion", "scroll", "ring", "stick",
-    "food", "amulet", "magic"
+    "food", "amulet", "magic",
+    "log", "pane_label", "pane_value", "pane_sep", "pane_warn"
 };
 
 /* tables being built by color_load(), seeded with the defaults */
@@ -253,8 +254,11 @@ static void category_line(const char *p, int truncated)
 	ok = 0;
     if (ok && pal > 15)
 	ok = 0;
-    if (ok && cat >= 0 && cat < PLAT_CAT_UI_MAX && pal > 3)
-	ok = 0;			/* B_PUTMES reaches palette 0..3 only */
+    if (ok && cat >= 0 && PLAT_CAT_IS_UI(cat) && pal > 3)
+	ok = 0;			/* B_PUTMES reaches palette 0..3 only;
+				   log/pane_* may use 0..15 (their
+				   runs are recoloured over all
+				   four text planes) */
 
     if (cat < 0) {
 	last_status.unknown++;

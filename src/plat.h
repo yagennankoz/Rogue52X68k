@@ -17,7 +17,9 @@
  *     plat_set_palette_rgb); the colour-definition file loader
  *     (color.c) fills these tables.
  *     UI categories are restricted to palette 0..3 (B_PUTMES limit);
- *     map categories may use 0..15.
+ *     map categories may use 0..15, and so may the pane/log
+ *     categories, whose runs are recoloured across all four
+ *     text planes after B_PUTMES draws the glyphs.
  *   - No printf-family formatting in this layer; plat_format() is a
  *     small self-contained formatter (sprintf is ~8x slower).
  *
@@ -66,7 +68,13 @@ extern bool _endwin;		/* main.c/save.c reference it */
 				   not a category attribute. */
 
 /* colour categories.  UI categories (drawn via B_PUTMES) must map to
- * palette 0..3; map categories may map to 0..15. */
+ * palette 0..3; map categories may map to 0..15.  The pane/log
+ * categories are text too, but their runs are recoloured over
+ * all four text planes (see text_run_cells in plat.c), so they
+ * may also map to 0..15. */
+#define PLAT_CAT_IS_UI(cat) ((cat) < PLAT_CAT_UI_MAX)
+#define PLAT_CAT_IS_PANE(cat) ((cat) >= PLAT_CAT_LOG)
+
 enum plat_cat {
     PLAT_CAT_MSG = 0,		/* message row */
     PLAT_CAT_STATUS,		/* status row */
@@ -93,6 +101,16 @@ enum plat_cat {
     PLAT_CAT_FOOD,
     PLAT_CAT_AMULET,
     PLAT_CAT_MAGIC,		/* magic detection '*' */
+    /* Pane text categories.  Appended after the map
+     * categories so existing category numbers (stored
+     * in save canvases) do not shift.  Unlike the UI
+     * categories above they may use palette 0..15. */
+    PLAT_CAT_LOG,		/* pane message log */
+    PLAT_CAT_PANE_LABEL,    /* pane status item names */
+    PLAT_CAT_PANE_VALUE,    /* pane status values / other text */
+    PLAT_CAT_PANE_SEP,		/* pane separator lines */
+    PLAT_CAT_PANE_WARN,     /* HP / hunger in danger: right pane
+				   and the normal / wide status line */
     PLAT_CAT_MAX
 };
 
@@ -165,10 +183,32 @@ int plat_pane_shown(void);    /* pane overlay visible now */
  * hidden (blanked) while plat_pane_show(0) is in force,
  * for full-screen text such as the tombstone/ranking. */
 void plat_pane_line(int row, const char *str, int cat);
+/* Right-pane "label:value" row: up to and including the
+ * first ':' in label_cat, the rest in value_cat,
+ * padded so the value starts at column align when
+ * the label is shorter.  No
+ * colon: the whole row is label_cat. */
+void plat_pane_kv(int row, const char *str,
+		  int label_cat, int value_cat, int align);
 void plat_pane_log_line(int row, const char *str, int cat);
 void plat_pane_log_sep(const char *str, int cat);
 void plat_pane_sep(int row, const char *str, int cat);
 void plat_pane_show(int on);
+/* Background image: a 16-colour MAG or Pi image (up to
+ * the 1024x1024 real screen; the 768x512 visible part
+ * shows), judged by the file contents and drawn
+ * on the graphics plane behind the text plane.  Whenever
+ * the auto-load option is on and a file loaded
+ * successfully it is shown in every geometry (normal,
+ * wide, pane and full-screen text); monochrome hides it.
+ * plat_bg_configure() records the option and file name
+ * and (re)loads when they change, retrying a failed load;
+ * call it after options are known and whenever they
+ * change.  Returns 1 when a background is loaded, 0 when
+ * disabled, -1 when enabled but the file is missing or
+ * malformed (the game then runs with no background). */
+#define PLAT_BG_DEFAULT_FILE "PANEBG.MAG"
+int plat_bg_configure(int enabled, const char *filename);
 void plat_invalidate(void);	/* force full redraw on next refresh */
 int plat_last_diff(void);	/* cells redrawn by last refresh (debug) */
 /* Auto colour category for map-row cells written through the plain
@@ -239,7 +279,7 @@ int plat_repeat_interval_cs(void);
 /* colour definition tables (filled by color.c from a definition file) */
 #define PLAT_RGB(r, g, b) \
     ((((g) & 31) << 11) | (((r) & 31) << 6) | (((b) & 31) << 1))
-int plat_set_cat_color(int cat, int palette);	/* -1 if UI cat > 3 */
+int plat_set_cat_color(int cat, int palette); /* -1 if UI cat > 3 */
 int plat_cat_color(int cat);
 /* Per-category attributes (PLAT_ATTR_*), ORed with the cell's own
  * attributes at render time.  Defaults are all zero. */

@@ -1011,9 +1011,15 @@ extern char mesg_pool[];
 #define MESG_OFF_986 52704	/* pane */
 #define MESG_OFF_987 52768	/* pane */
 #define MESG_OFF_988 52832	/* pane */
+#define MESG_OFF_989 52896	/* pane */
+#define MESG_OFF_990 52960	/* pane */
+#define MESG_OFF_991 53024	/* pane */
+#define MESG_OFF_992 53088	/* pane */
+#define MESG_OFF_993 53152	/* background image */
+#define MESG_OFF_994 53216	/* background image file */
 
-#define MESG_COUNT 988
-#define MESG_POOL_SIZE 52896
+#define MESG_COUNT 994
+#define MESG_POOL_SIZE 53280
 
 /* Default definition file, looked up in the current directory.
  * The option system can select another file; this is

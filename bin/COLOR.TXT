@@ -10,8 +10,10 @@
 #   #RRGGBB components are quantised to the X68000 palette's
 #   5 bits each; the values below round-trip exactly.
 # [category] name = palette-index [bold] [reverse]
-#   msg/status/list/prompt are text (B_PUTMES) and may only use
-#   palette 0..3.  Map categories may use 0..15.
+#   msg/status/list/prompt are text (B_PUTMES) and may only
+#   use palette 0..3.  Map categories and the pane/log
+#   categories (log/pane_label/pane_value/pane_sep/pane_warn)
+#   may use 0..15.
 #   Attributes are added to the cell's own attributes (standout
 #   monsters are reversed regardless of the detected entry).
 # Comments start with # or ; on their own line, or ; after a value.
@@ -40,6 +42,12 @@ msg      = 3	; white
 status   = 3	; white
 list     = 3	; white
 prompt   = 1	; cyan
+# pane/log text (palette 0..15)
+log      = 3	; white (pane message log)
+pane_label = 13	; grey (pane status item names)
+pane_value = 3	; white (pane status values)
+pane_sep = 13	; grey (pane separator lines)
+pane_warn = 2 bold	; yellow (HP / hunger in danger; pane and status line)
 # map
 wall     = 3	; white
 floor    = 12	; brown

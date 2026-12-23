@@ -43,7 +43,7 @@ int ydelta, xdelta;
     /*
      * Get which thing we are hurling
      */
-    if ((obj = get_item(MESG(719), WEAPON)) == NULL)
+    if ((obj = get_item_throw(MESG(719))) == NULL)
 	return;
     if (!dropcheck(obj) || is_current(obj))
 	return;
